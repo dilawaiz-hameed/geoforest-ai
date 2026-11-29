@@ -142,14 +142,18 @@ class TestDeepForestAdapter:
         )
         assert boxes.shape == (0, 5)
 
-    def test_channels_are_reversed_for_deepforest(self):
-        """DeepForest wants BGR; the protocol hands us RGB."""
+    def test_channels_are_not_reversed_for_deepforest(self):
+        """DeepForest 2.x wants RGB, which is what the protocol hands us.
+
+        Measured on DeepForest's own sample image: RGB yields 55 boxes at
+        mean score 0.535, BGR 43 at 0.322. Reversing degrades detection.
+        """
         tile = np.zeros((4, 4, 3), dtype=np.uint8)
         tile[:, :, 0] = 255  # pure red in RGB
         model = FakeDeepForest(self.frame([]))
         DeepForestDetector()._infer(model, tile)
-        assert model.seen[0, 0, 2] == 255  # arrives in the blue slot
-        assert model.seen[0, 0, 0] == 0
+        assert model.seen[0, 0, 0] == 255  # stays in the red slot
+        assert model.seen[0, 0, 2] == 0
 
 
 class TestGetDetector:
