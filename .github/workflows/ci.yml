@@ -103,6 +103,7 @@ jobs:
           context: .
           load: true
           tags: geoforest:ci
+          build-args: GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -122,11 +123,16 @@ jobs:
           exit 1
 
       - name: Smoke-test an end-to-end detection
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           python -m pip install --quiet pillow numpy
           python - <<'PY'
-          import numpy as np, requests
+          import os, numpy as np, requests
           from PIL import Image
+          health = requests.get("http://127.0.0.1:8000/health", timeout=30).json()
+          assert health["build_sha"] == os.environ["EXPECTED_SHA"], health
+          assert health["auth_required"] is False, health
           Image.fromarray(
               np.random.default_rng(0).integers(0, 255, (600, 800, 3), dtype=np.uint8)
           ).save("scene.png")
@@ -138,7 +144,7 @@ jobs:
               ).json()
           assert body["count"] == len(body["detections"]), body
           assert body["count"] + body["duplicates_removed"] == body["raw_count"], body
-          print("detected", body["count"], "via", body["detector_name"])
+          print("detected", body["count"], "via", body["detector_name"], "sha", health["build_sha"][:7])
           PY
 
       - name: Check the interface is served
