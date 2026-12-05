@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
 from geoforest import __version__
+from geoforest.auth import (
+    auth_enabled,
+    issue_token,
+    verify_credentials,
+    verify_request_auth,
+)
 from geoforest.detector import get_detector
 from geoforest.pipeline import run_pipeline
 
@@ -59,10 +66,22 @@ def geotiff_gsd(image: Image.Image) -> float | None:
 class Health(BaseModel):
     status: str
     version: str
+    build_sha: str = "local"
     detector: str
     is_real_model: bool
     needs_gsd: bool = False
     fixed_tile_size: int | None = None
+    auth_required: bool = False
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    token: str
+    username: str
 
 
 class DetectionRecord(BaseModel):
@@ -91,20 +110,59 @@ class DetectResponse(BaseModel):
     detections: list[DetectionRecord]
 
 
+def require_auth(
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> str | None:
+    """Reject unauthenticated requests when env-configured auth is active."""
+    if not auth_enabled():
+        return None
+    principal = verify_request_auth(authorization, x_api_key)
+    if principal is None:
+        raise HTTPException(
+            status_code=401,
+            detail="authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
+
 @app.get("/health", response_model=Health)
 def health() -> Health:
     active = detector()
+    build_sha = os.environ.get("GEOFOREST_BUILD_SHA", "local").strip() or "local"
     return Health(
         status="ok",
         version=__version__,
+        build_sha=build_sha,
         detector=active.name,
         is_real_model=active.is_real_model,
         needs_gsd=getattr(active, "input_gsd", None) is not None,
         fixed_tile_size=getattr(active, "tile_size", None),
+        auth_required=auth_enabled(),
     )
 
 
-@app.post("/detect", response_model=DetectResponse)
+@app.post("/auth/login", response_model=LoginResponse)
+def login(credentials: LoginRequest) -> LoginResponse:
+    """Authenticate an env-configured operator account (no self-signup)."""
+    if not auth_enabled():
+        raise HTTPException(status_code=400, detail="authentication is not enabled")
+    username = credentials.username.strip()
+    if not verify_credentials(username, credentials.password):
+        raise HTTPException(
+            status_code=401,
+            detail="invalid username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return LoginResponse(token=issue_token(username), username=username)
+
+
+@app.post(
+    "/detect",
+    response_model=DetectResponse,
+    dependencies=[Depends(require_auth)],
+)
 async def detect(
     file: UploadFile = File(...),
     tile_size: int = 400,
