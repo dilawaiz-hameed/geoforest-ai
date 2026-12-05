@@ -1,0 +1,115 @@
+image,method,reference,count,matched
+ABBY_063_2019,deepforest 0.1 m,57,60,47
+ABBY_063_2019,deepforest 0.37 m,57,52,16
+ABBY_063_2019,"deepforest 0.37 m, 3x",57,47,19
+ABBY_076_2019,deepforest 0.1 m,103,104,83
+ABBY_076_2019,deepforest 0.37 m,103,53,39
+ABBY_076_2019,"deepforest 0.37 m, 3x",103,43,29
+BART_036_2019,deepforest 0.1 m,42,72,37
+BART_036_2019,deepforest 0.37 m,42,96,40
+BART_036_2019,"deepforest 0.37 m, 3x",42,99,41
+BART_050_2019,deepforest 0.1 m,51,67,43
+BART_050_2019,deepforest 0.37 m,51,103,47
+BART_050_2019,"deepforest 0.37 m, 3x",51,92,44
+BLAN_005_2019,deepforest 0.1 m,33,61,32
+BLAN_005_2019,deepforest 0.37 m,33,77,29
+BLAN_005_2019,"deepforest 0.37 m, 3x",33,74,29
+BLAN_009_2019,deepforest 0.1 m,39,52,26
+BLAN_009_2019,deepforest 0.37 m,39,90,35
+BLAN_009_2019,"deepforest 0.37 m, 3x",39,84,35
+BONA_014_2019,deepforest 0.1 m,63,64,43
+BONA_014_2019,deepforest 0.37 m,63,70,43
+BONA_014_2019,"deepforest 0.37 m, 3x",63,62,33
+BONA_018_2019,deepforest 0.1 m,51,44,38
+BONA_018_2019,deepforest 0.37 m,51,63,22
+BONA_018_2019,"deepforest 0.37 m, 3x",51,40,20
+CLBJ_040_2018,deepforest 0.1 m,52,48,35
+CLBJ_040_2018,deepforest 0.37 m,52,35,17
+CLBJ_040_2018,"deepforest 0.37 m, 3x",52,20,14
+CLBJ_042_2018,deepforest 0.1 m,64,58,37
+CLBJ_042_2018,deepforest 0.37 m,64,63,26
+CLBJ_042_2018,"deepforest 0.37 m, 3x",64,28,15
+DELA_015_2019,deepforest 0.1 m,42,56,33
+DELA_015_2019,deepforest 0.37 m,42,75,33
+DELA_015_2019,"deepforest 0.37 m, 3x",42,70,33
+DELA_047_2019,deepforest 0.1 m,45,57,41
+DELA_047_2019,deepforest 0.37 m,45,94,40
+DELA_047_2019,"deepforest 0.37 m, 3x",45,85,38
+DSNY_005_2018,deepforest 0.1 m,1,6,1
+DSNY_005_2018,deepforest 0.37 m,1,1,0
+DSNY_005_2018,"deepforest 0.37 m, 3x",1,1,0
+DSNY_006_2018,deepforest 0.1 m,14,21,12
+DSNY_006_2018,deepforest 0.37 m,14,1,0
+DSNY_006_2018,"deepforest 0.37 m, 3x",14,3,3
+HARV_040_2018,deepforest 0.1 m,48,53,29
+HARV_040_2018,deepforest 0.37 m,48,37,12
+HARV_040_2018,"deepforest 0.37 m, 3x",48,29,14
+HARV_041_2018,deepforest 0.1 m,59,57,48
+HARV_041_2018,deepforest 0.37 m,59,44,21
+HARV_041_2018,"deepforest 0.37 m, 3x",59,28,20
+JERC_048_2018,deepforest 0.1 m,16,29,13
+JERC_048_2018,deepforest 0.37 m,16,15,5
+JERC_048_2018,"deepforest 0.37 m, 3x",16,12,4
+JERC_056_2018,deepforest 0.1 m,7,15,5
+JERC_056_2018,deepforest 0.37 m,7,4,2
+JERC_056_2018,"deepforest 0.37 m, 3x",7,7,0
+LENO_016_2019,deepforest 0.1 m,28,52,23
+LENO_016_2019,deepforest 0.37 m,28,117,28
+LENO_016_2019,"deepforest 0.37 m, 3x",28,107,28
+LENO_066_2019,deepforest 0.1 m,47,54,39
+LENO_066_2019,deepforest 0.37 m,47,113,41
+LENO_066_2019,"deepforest 0.37 m, 3x",47,104,37
+MLBS_062_2018,deepforest 0.1 m,59,53,39
+MLBS_062_2018,deepforest 0.37 m,59,63,24
+MLBS_062_2018,"deepforest 0.37 m, 3x",59,61,18
+MLBS_071_2018,deepforest 0.1 m,54,51,38
+MLBS_071_2018,deepforest 0.37 m,54,58,20
+MLBS_071_2018,"deepforest 0.37 m, 3x",54,56,18
+NIWO_016_2018,deepforest 0.1 m,134,91,81
+NIWO_016_2018,deepforest 0.37 m,134,73,60
+NIWO_016_2018,"deepforest 0.37 m, 3x",134,74,59
+NIWO_017_2018,deepforest 0.1 m,151,102,94
+NIWO_017_2018,deepforest 0.37 m,151,73,64
+NIWO_017_2018,"deepforest 0.37 m, 3x",151,61,55
+OSBS_037_2019,deepforest 0.1 m,26,34,17
+OSBS_037_2019,deepforest 0.37 m,26,36,12
+OSBS_037_2019,"deepforest 0.37 m, 3x",26,32,12
+OSBS_051_2019,deepforest 0.1 m,8,15,8
+OSBS_051_2019,deepforest 0.37 m,8,30,8
+OSBS_051_2019,"deepforest 0.37 m, 3x",8,29,7
+SCBI_046_2019,deepforest 0.1 m,41,52,30
+SCBI_046_2019,deepforest 0.37 m,41,85,31
+SCBI_046_2019,"deepforest 0.37 m, 3x",41,86,31
+SCBI_047_2019,deepforest 0.1 m,32,55,28
+SCBI_047_2019,deepforest 0.37 m,32,93,29
+SCBI_047_2019,"deepforest 0.37 m, 3x",32,81,29
+SERC_004_2019,deepforest 0.1 m,48,62,36
+SERC_004_2019,deepforest 0.37 m,48,99,43
+SERC_004_2019,"deepforest 0.37 m, 3x",48,91,38
+SERC_062_2019,deepforest 0.1 m,46,56,31
+SERC_062_2019,deepforest 0.37 m,46,115,40
+SERC_062_2019,"deepforest 0.37 m, 3x",46,96,39
+SJER_002_2018,deepforest 0.1 m,5,5,5
+SJER_002_2018,deepforest 0.37 m,5,5,5
+SJER_002_2018,"deepforest 0.37 m, 3x",5,5,5
+SJER_048_2018,deepforest 0.1 m,6,10,5
+SJER_048_2018,deepforest 0.37 m,6,5,4
+SJER_048_2018,"deepforest 0.37 m, 3x",6,5,4
+SOAP_031_2019,deepforest 0.1 m,59,55,43
+SOAP_031_2019,deepforest 0.37 m,59,62,31
+SOAP_031_2019,"deepforest 0.37 m, 3x",59,59,29
+SOAP_056_2019,deepforest 0.1 m,55,48,22
+SOAP_056_2019,deepforest 0.37 m,55,49,18
+SOAP_056_2019,"deepforest 0.37 m, 3x",55,42,19
+TALL_017_2019,deepforest 0.1 m,31,49,29
+TALL_017_2019,deepforest 0.37 m,31,61,25
+TALL_017_2019,"deepforest 0.37 m, 3x",31,52,23
+TEAK_045_2018,deepforest 0.1 m,39,48,26
+TEAK_045_2018,deepforest 0.37 m,39,28,16
+TEAK_045_2018,"deepforest 0.37 m, 3x",39,28,17
+UNDE_065_2017,deepforest 0.1 m,68,71,50
+UNDE_065_2017,deepforest 0.37 m,68,81,55
+UNDE_065_2017,"deepforest 0.37 m, 3x",68,82,52
+WREF_070_2019,deepforest 0.1 m,55,62,43
+WREF_070_2019,deepforest 0.37 m,55,65,35
+WREF_070_2019,"deepforest 0.37 m, 3x",55,68,33
