@@ -62,10 +62,31 @@ with st.sidebar:
                 "Running the **stub detector**: boxes are synthetic placeholders "
                 "that exercise the pipeline. Counts are not measurements."
             )
+        elif health.get("needs_gsd"):
+            st.info(
+                "Fine-tuned model. Measured on US forest plots (NEON) reduced to "
+                "0.37 m; not validated anywhere else."
+            )
         st.caption(f"API version {health['version']}")
 
     st.header("Parameters")
-    tile_size = st.select_slider("Tile size (px)", [200, 256, 320, 400, 512], value=400)
+    gsd = None
+    if health and health.get("needs_gsd"):
+        gsd = st.number_input(
+            "Image resolution (m per pixel)",
+            min_value=0.02,
+            max_value=1.0,
+            value=None,
+            format="%.3f",
+            placeholder="read from GeoTIFF",
+        )
+    if health and health.get("fixed_tile_size"):
+        tile_size = health["fixed_tile_size"]
+        st.caption(f"Tile size is fixed at {tile_size} px (40 m) by this model.")
+    else:
+        tile_size = st.select_slider(
+            "Tile size (px)", [200, 256, 320, 400, 512], value=400
+        )
     overlap = st.slider("Tile overlap", 0.0, 0.5, 0.25, 0.05)
     iou_threshold = st.slider("Merge IoU threshold", 0.1, 0.7, 0.3, 0.05)
     st.caption(
@@ -102,6 +123,7 @@ with st.spinner("Tiling, detecting, de-duplicating…"):
                 "tile_size": tile_size,
                 "overlap": overlap,
                 "iou_threshold": iou_threshold,
+                **({"gsd": gsd} if gsd else {}),
             },
             files={"file": (upload.name, payload, upload.type or "image/png")},
             timeout=REQUEST_TIMEOUT,
