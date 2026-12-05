@@ -1,0 +1,12 @@
+{
+  "cells": 149892,
+  "cells_with_trees": 73521,
+  "trees": 189442,
+  "blocks": 60,
+  "cells_with_sentinel2": 144892,
+  "cells_by_area": {
+    "indus-hills": 79892,
+    "swat": 70000
+  },
+  "mean_trees_per_cell": 1.26
+}
