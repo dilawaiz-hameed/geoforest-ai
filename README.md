@@ -45,9 +45,11 @@ src/geoforest/     core module, pure NumPy — no ML dependency
   tiling.py          overlapping tile grid with a clamped final origin
   detector.py        Detector protocol, stub, DeepForest adapter
   pipeline.py        tile -> detect -> shift -> merge -> count
-api/main.py        FastAPI service (/health, /detect)
+  ingestion.py       batch GeoTIFF/RGB validation, CRS/GSD metadata, manifest
+  auth.py            optional env-configured login and API-key protection
+api/main.py        FastAPI service (/health, /auth/login, /detect)
 app/streamlit_app.py  operator interface; talks to the API over HTTP
-tests/             94 tests, no network, no model weights
+tests/             161 tests, no network, no model weights
 scripts/           reproduces the figures quoted above
 ```
 
@@ -104,12 +106,30 @@ docker run --rm -p 7860:7860 -e GEOFOREST_DETECTOR=deepforest geoforest:ml
 
 ## API
 
-`GET /health` → service status, active detector, `is_real_model`.
+`GET /health` → service status, `build_sha`, active detector, `is_real_model`, `auth_required`.
+
+`POST /auth/login` → verifies an env-configured username and password and returns a signed bearer token (login-only; self-registration is disabled).
 
 `POST /detect` → multipart image upload, with optional `tile_size`,
 `overlap` and `iou_threshold` query parameters. Returns the three counts,
-run metadata and one record per detection. Rejects non-images (415), files
-over 32 MB or edges over 4096 px (413), and invalid parameters (422).
+run metadata and one record per detection. Rejects unauthenticated requests
+when auth is enabled (401), non-images (415), files over 32 MB or edges
+over 4096 px (413), and invalid parameters (422).
+
+### Access control (optional)
+
+Local development runs open by default. To require sign-in on a public
+deployment, set one or more environment variables before starting the container:
+
+```bash
+docker run --rm -p 7860:7860 \
+  -e GEOFOREST_AUTH_USERS="reviewer:change-me,admin:change-me-too" \
+  -e GEOFOREST_SESSION_SECRET="replace-with-a-random-secret" \
+  geoforest
+```
+
+Programmatic callers can alternatively pass `X-API-Key` when
+`GEOFOREST_API_KEY` is set.
 
 ## CI/CD
 

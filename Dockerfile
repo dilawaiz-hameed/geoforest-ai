@@ -37,6 +37,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
          && pip install --no-cache-dir -r requirements-ml.txt ; \
        fi
 
+ARG GIT_SHA=local
+
 COPY pyproject.toml ./
 COPY src/ ./src/
 COPY api/ ./api/
@@ -46,6 +48,7 @@ RUN chmod +x start.sh && chown -R app:app /app /home/app
 
 ENV PYTHONPATH=/app/src:/app \
     GEOFOREST_API_URL=http://127.0.0.1:8000 \
+    GEOFOREST_BUILD_SHA=${GIT_SHA} \
     STREAMLIT_SERVER_HEADLESS=true \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
     MPLCONFIGDIR=/home/app/.cache/matplotlib \

@@ -53,8 +53,25 @@ jobs:
             echo "  attempt ${i}: HTTP ${code}"
             sleep 10
           done
-          echo "::error::Service did not become healthy within 15 minutes."
+          echo "::error::Service did not become healthy within 16 minutes."
           exit 1
+
+      - name: Verify deployed commit when API health URL is configured
+        if: vars.API_HEALTH_URL != ''
+        env:
+          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          url = os.environ["API_HEALTH_URL"]
+          expected = os.environ["EXPECTED_SHA"][:7]
+          with urllib.request.urlopen(url, timeout=30) as resp:
+              body = json.loads(resp.read().decode("utf-8"))
+          actual = str(body.get("build_sha", ""))
+          assert actual.startswith(expected), f"expected {expected}, got {actual!r}"
+          print(f"Verified deployed build_sha={actual[:7]} at {url}")
+          PY
 
       - name: Record the deployment
         if: always()

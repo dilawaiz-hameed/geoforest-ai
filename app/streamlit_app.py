@@ -29,6 +29,24 @@ def api_health() -> dict | None:
         return None
 
 
+def api_login(username: str, password: str) -> tuple[dict | None, str | None]:
+    try:
+        response = requests.post(
+            f"{API_URL}/auth/login",
+            json={"username": username, "password": password},
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        return None, f"Login failed: {exc}"
+    if response.status_code == 200:
+        return response.json(), None
+    try:
+        detail = response.json().get("detail", response.text)
+    except ValueError:
+        detail = response.text
+    return None, detail
+
+
 def draw_boxes(image: Image.Image, detections: list[dict]) -> Image.Image:
     canvas = image.convert("RGB").copy()
     pen = ImageDraw.Draw(canvas)
@@ -48,8 +66,38 @@ st.caption(
 )
 
 health = api_health()
+auth_required = bool(health and health.get("auth_required"))
+
+if auth_required and not st.session_state.get("auth_token"):
+    col, _ = st.columns([1, 2])
+    with col:
+        st.subheader("Sign in")
+        st.caption(
+            "Access is restricted to authorised accounts. Self-registration is disabled."
+        )
+        with st.form("login_form"):
+            username = st.text_input("Username")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign in", type="primary")
+        if submitted:
+            body, error = api_login(username.strip(), password)
+            if error:
+                st.error(error)
+            elif body:
+                st.session_state["auth_token"] = body["token"]
+                st.session_state["auth_user"] = body["username"]
+                st.rerun()
+    st.stop()
 
 with st.sidebar:
+    if auth_required and st.session_state.get("auth_user"):
+        st.caption(f"Signed in as `{st.session_state['auth_user']}`")
+        if st.button("Sign out"):
+            st.session_state.pop("auth_token", None)
+            st.session_state.pop("auth_user", None)
+            st.rerun()
+        st.divider()
+
     st.header("Service")
     if health is None:
         st.error("Detection service unreachable.")
@@ -67,7 +115,11 @@ with st.sidebar:
                 "Fine-tuned model. Measured on US forest plots (NEON) reduced to "
                 "0.37 m; not validated anywhere else."
             )
-        st.caption(f"API version {health['version']}")
+        build_sha = health.get("build_sha", "local")
+        version_label = f"API version {health['version']}"
+        if build_sha and build_sha != "local":
+            version_label = f"{version_label} ({build_sha[:7]})"
+        st.caption(version_label)
 
     st.header("Parameters")
     gsd = None
@@ -116,6 +168,10 @@ if not st.button("Detect and count", type="primary", disabled=health is None):
     st.stop()
 
 with st.spinner("Tiling, detecting, de-duplicating…"):
+    headers = {}
+    token = st.session_state.get("auth_token")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         response = requests.post(
             f"{API_URL}/detect",
@@ -126,14 +182,24 @@ with st.spinner("Tiling, detecting, de-duplicating…"):
                 **({"gsd": gsd} if gsd else {}),
             },
             files={"file": (upload.name, payload, upload.type or "image/png")},
+            headers=headers,
             timeout=REQUEST_TIMEOUT,
         )
     except requests.RequestException as exc:
         st.error(f"Request failed: {exc}")
         st.stop()
 
+if response.status_code == 401 and auth_required:
+    st.session_state.pop("auth_token", None)
+    st.session_state.pop("auth_user", None)
+    st.error("Session expired or unauthorised. Reload to sign in again.")
+    st.stop()
+
 if response.status_code != 200:
-    detail = response.json().get("detail", response.text)
+    try:
+        detail = response.json().get("detail", response.text)
+    except ValueError:
+        detail = response.text
     st.error(f"Service returned {response.status_code}: {detail}")
     st.stop()
 
