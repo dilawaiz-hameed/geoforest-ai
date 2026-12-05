@@ -1,7 +1,8 @@
 # GeoForest AI
 
-Individual tree detection, counting and size classification from aerial and
-satellite imagery, with landscape-scale forest-cover mapping.
+Individual tree detection and counting from aerial and satellite imagery,
+with cross-resolution label transfer for landscape-scale density and
+forest-cover mapping.
 
 Final Year Project, BS Data Science, FAST-NUCES Islamabad, in collaboration
 with RESOLVE (ASCEND Tower, NSTP, NUST).
@@ -65,6 +66,15 @@ scripts/           reproduces the figures quoted above
 Select with `GEOFOREST_DETECTOR=stub|deepforest`. **Every response and every
 screen carries `is_real_model`**, so a stub count is never mistaken for a
 measurement.
+
+**Fine-tuned weights.** Set `GEOFOREST_WEIGHTS` to the `best.pt` state dict
+(kept outside git: it is over GitHub's 100 MB limit). The model then reports as
+`deepforest-finetuned`, needs the image resolution (`gsd`, read from GeoTIFF
+when present), and always works in 40 m windows. Reproduce its score with:
+
+```bash
+python scripts/evaluate_neon.py --images <plot tifs> --annotations <annotations.zip>
+```
 
 ## Running it
 
@@ -133,6 +143,9 @@ Imagery is not committed; `data/` is ignored.
 
 ## Status
 
-Core module, API, interface, test suite and the CI/CD path are in place and
-running on the stub detector. Next: the DeepForest adapter against real
-tiles, then precision and recall on the NEON annotations.
+Iteration 1 (core module, API, interface, test suite and CI/CD) and Iteration 2
+(real DeepForest 2.x loading, Maxar tile windowing, resolution-degradation
+study, NEON benchmark evaluation & fine-tuning, GSD resampling, local hill-patch
+error analysis, and the 149,892-cell label-transfer dataset) are in place.
+Next (FYP-2): Sentinel-2 density model vs. vegetation-index baseline and
+landscape forest-cover mapping.

@@ -1,0 +1,3 @@
+,images,reference,counted,precision,recall,f1,median_count_error,within_20pct
+original,38,1779,2284,0.45,0.57,0.5,0.41,0.34
+fine-tuned,38,1779,1736,0.69,0.68,0.68,0.21,0.47

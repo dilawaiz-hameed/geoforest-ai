@@ -14,6 +14,7 @@ import numpy as np
 
 from geoforest.detector import Detector, get_detector
 from geoforest.geometry import nms, shift_boxes
+from geoforest.scale import to_detector_scale
 from geoforest.tiling import tile_grid
 
 __all__ = ["PipelineResult", "run_pipeline"]
@@ -38,6 +39,8 @@ class PipelineResult:
     iou_threshold: float
     scene_width: int
     scene_height: int
+    input_gsd: float | None = None
+    """Metres per pixel of the input scene, where the caller supplied it."""
 
     def to_summary(self) -> dict:
         """JSON-safe summary, without the box array."""
@@ -66,6 +69,7 @@ def run_pipeline(
     tile_size: int = 400,
     overlap: float = 0.25,
     iou_threshold: float = 0.3,
+    gsd: float | None = None,
 ) -> PipelineResult:
     """Run tiling, detection and cross-tile de-duplication over one scene.
 
@@ -77,9 +81,12 @@ def run_pipeline(
         overlap: Fraction of a tile shared with its neighbour, in ``[0, 1)``.
         iou_threshold: Boxes overlapping more than this are treated as the
             same tree and merged.
+        gsd: Metres per pixel of ``scene``. Required by a detector that
+            declares ``input_gsd``; such a detector also fixes the tile size.
 
     Raises:
-        ValueError: If ``scene`` is not an RGB array.
+        ValueError: If ``scene`` is not an RGB array, or the detector needs
+            ``gsd`` and it is missing or unusable.
     """
     scene = np.asarray(scene)
     if scene.ndim != 3 or scene.shape[2] != 3:
@@ -89,11 +96,25 @@ def run_pipeline(
     started = time.perf_counter()
 
     height, width = scene.shape[:2]
-    tiles = tile_grid(width, height, tile_size=tile_size, overlap=overlap)
+
+    # A detector trained at one resolution and window size says so. The scene is
+    # resampled to match, and the caller's tile size does not apply.
+    tile_size = getattr(detector, "tile_size", None) or tile_size
+    grid_gsd = getattr(detector, "input_gsd", None)
+    model_scene = scene
+    if grid_gsd is not None:
+        if gsd is None:
+            raise ValueError(
+                f"the {detector.name} model needs the image resolution "
+                "(gsd, metres per pixel)"
+            )
+        model_scene = to_detector_scale(scene, gsd, grid_gsd, detector.detail_gsd)
+    model_height, model_width = model_scene.shape[:2]
+    tiles = tile_grid(model_width, model_height, tile_size=tile_size, overlap=overlap)
 
     collected: list[np.ndarray] = []
     for tile in tiles:
-        patch = scene[tile.y0 : tile.y1, tile.x0 : tile.x1]
+        patch = model_scene[tile.y0 : tile.y1, tile.x0 : tile.x1]
         local = detector.predict(patch)
         if local.size == 0:
             continue
@@ -107,6 +128,10 @@ def run_pipeline(
     else:
         stacked = np.empty((0, 5), dtype=float)
         merged = stacked
+
+    # Boxes go back to the caller's pixel coordinates.
+    to_scene = [width / model_width, height / model_height] * 2 + [1.0]
+    merged = merged * to_scene
 
     return PipelineResult(
         detections=merged,
@@ -122,4 +147,5 @@ def run_pipeline(
         iou_threshold=iou_threshold,
         scene_width=width,
         scene_height=height,
+        input_gsd=gsd,
     )

@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 MAX_EDGE_PX = 4096
+GEOTIFF_PIXEL_SCALE_TAG = 33550
 
 app = FastAPI(
     title="GeoForest AI",
@@ -44,11 +45,24 @@ def detector():
     return _detector
 
 
+def geotiff_gsd(image: Image.Image) -> float | None:
+    """Metres per pixel from a GeoTIFF in a metric projection, else ``None``.
+
+    Geographic (degree) coordinates give tiny values and are ignored.
+    """
+    scale = getattr(image, "tag_v2", {}).get(GEOTIFF_PIXEL_SCALE_TAG)
+    if scale and 0.02 <= scale[0] <= 100:
+        return float(scale[0])
+    return None
+
+
 class Health(BaseModel):
     status: str
     version: str
     detector: str
     is_real_model: bool
+    needs_gsd: bool = False
+    fixed_tile_size: int | None = None
 
 
 class DetectionRecord(BaseModel):
@@ -73,6 +87,7 @@ class DetectResponse(BaseModel):
     iou_threshold: float
     scene_width: int
     scene_height: int
+    input_gsd: float | None = None
     detections: list[DetectionRecord]
 
 
@@ -84,6 +99,8 @@ def health() -> Health:
         version=__version__,
         detector=active.name,
         is_real_model=active.is_real_model,
+        needs_gsd=getattr(active, "input_gsd", None) is not None,
+        fixed_tile_size=getattr(active, "tile_size", None),
     )
 
 
@@ -93,8 +110,13 @@ async def detect(
     tile_size: int = 400,
     overlap: float = 0.25,
     iou_threshold: float = 0.3,
+    gsd: float | None = None,
 ) -> DetectResponse:
-    """Detect and count tree crowns in an uploaded scene."""
+    """Detect and count tree crowns in an uploaded scene.
+
+    ``gsd`` is the scene's metres per pixel. It is read from a GeoTIFF when
+    omitted, and a fine-tuned model refuses a scene without it.
+    """
     payload = await file.read()
     if len(payload) > MAX_UPLOAD_BYTES:
         raise HTTPException(
@@ -103,7 +125,10 @@ async def detect(
         )
 
     try:
-        image = Image.open(io.BytesIO(payload)).convert("RGB")
+        source = Image.open(io.BytesIO(payload))
+        if gsd is None:
+            gsd = geotiff_gsd(source)
+        image = source.convert("RGB")
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(
             status_code=415, detail="file is not a readable image"
@@ -122,6 +147,7 @@ async def detect(
             tile_size=tile_size,
             overlap=overlap,
             iou_threshold=iou_threshold,
+            gsd=gsd,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
