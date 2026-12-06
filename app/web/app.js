@@ -74,21 +74,15 @@
     return resp;
   }
 
-  /* Ambient parallax */
-  if (!RM) {
-    addEventListener(
-      "pointermove",
-      (e) => {
-        const r = document.documentElement.style;
-        r.setProperty("--px", (e.clientX / innerWidth - 0.5).toFixed(3));
-        r.setProperty("--py", (e.clientY / innerHeight - 0.5).toFixed(3));
-      },
-      { passive: true }
-    );
-  }
+  const sampleImageCache = new Map();
+  const thumbUrlCache = new Map();
+  const labPatchCache = new Map();
+  const THEME_KEY = "geoforest_theme";
 
-  /* Theme toggle */
+  /* Theme toggle (persisted in localStorage, zero pointermove overhead) */
   const root = document.documentElement;
+  const savedTheme = localStorage.getItem(THEME_KEY);
+  if (savedTheme === "dark" || savedTheme === "light") root.dataset.theme = savedTheme;
   function curTheme() {
     return root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   }
@@ -96,7 +90,9 @@
     $("#themeTxt").textContent = curTheme() === "dark" ? "Dark" : "Light";
   }
   $("#themeBtn").onclick = () => {
-    root.dataset.theme = curTheme() === "dark" ? "light" : "dark";
+    const next = curTheme() === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    localStorage.setItem(THEME_KEY, next);
     paintTheme();
   };
   paintTheme();
@@ -300,6 +296,7 @@
     width: 600,
     height: 400,
     rawBlob: null,
+    sampleId: null,
     filename: "",
     sampleMeta: null,
     tiles: [],
@@ -308,6 +305,14 @@
     hover: -1,
     running: false,
   };
+  let overlayRaf = 0;
+  function scheduleOverlay() {
+    if (overlayRaf) return;
+    overlayRaf = requestAnimationFrame(() => {
+      overlayRaf = 0;
+      drawOverlay();
+    });
+  }
 
   function setStep(name) {
     const order = ["load", "tile", "detect", "merge", "count"];
@@ -345,7 +350,7 @@
   function drawOverlay() {
     const c = octx;
     c.clearRect(0, 0, D.width, D.height);
-    if ($("#showGrid").checked && D.rawBlob) {
+    if ($("#showGrid").checked && (D.rawBlob || D.sampleId)) {
       c.strokeStyle = "rgba(255,255,255,.34)";
       c.lineWidth = Math.max(1, Math.min(2, D.width / 600));
       c.setLineDash([8, 6]);
@@ -374,59 +379,49 @@
   $("#showGrid").onchange = drawOverlay;
   $("#showScore").onchange = drawOverlay;
 
-  async function paintBlobToCanvas(previewBlob) {
-    const url = URL.createObjectURL(previewBlob);
+  async function decodeImageBlob(blob) {
+    const url = URL.createObjectURL(blob);
     try {
-      const img = await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Could not decode preview image"));
+        el.onerror = () => reject(new Error("Could not decode image"));
         el.src = url;
       });
-      D.width = img.naturalWidth;
-      D.height = img.naturalHeight;
-      baseCv.width = D.width;
-      baseCv.height = D.height;
-      overCv.width = D.width;
-      overCv.height = D.height;
-      bctx.drawImage(img, 0, 0);
     } finally {
       URL.revokeObjectURL(url);
     }
   }
 
-  function resetDetectionOutputs() {
-    D.detections = [];
-    D.lastResp = null;
-    D.hover = -1;
-    ["sCount", "sRaw", "sDup", "sTiles"].forEach((id) => ($("#" + id).textContent = "0"));
-    $("#rows").innerHTML =
-      '<tr><td colspan="6" style="text-align:center;color:var(--faint);padding:20px">Ready — click Detect &amp; count to run the backend model.</td></tr>';
-    $("#inv").innerHTML = '<span class="chip mut">Run detection to check count reconciliation</span>';
-    $("#elapsed").textContent = "elapsed - | detector -";
-    $("#meta").textContent = "{}";
+  function paintDecodedImage(img) {
+    D.width = img.naturalWidth;
+    D.height = img.naturalHeight;
+    baseCv.width = D.width;
+    baseCv.height = D.height;
+    overCv.width = D.width;
+    overCv.height = D.height;
+    bctx.drawImage(img, 0, 0);
   }
 
   async function selectSample(sampleId) {
     const meta = samplesCatalog.find((s) => s.id === sampleId);
     if (!meta) return;
     $$(".sample-card").forEach((c) => c.classList.toggle("active", c.dataset.id === sampleId));
-    $("#hudR").textContent = "Loading real imagery...";
+    $("#hudR").textContent = "Loading scene...";
     $("#runBtn").disabled = true;
     try {
       const isTif = /\.tiff?$/i.test(meta.filename);
-      const rawResp = await authFetch(`/samples/${encodeURIComponent(sampleId)}/image`);
-      if (!rawResp.ok) throw new Error("Failed to load sample");
-      const rawBlob = await rawResp.blob();
-
-      let previewBlob = rawBlob;
-      if (isTif) {
-        const prevResp = await authFetch(`/samples/${encodeURIComponent(sampleId)}/image?preview=true`);
-        if (!prevResp.ok) throw new Error("Failed to build GeoTIFF preview");
-        previewBlob = await prevResp.blob();
+      let img = sampleImageCache.get(sampleId);
+      if (!img) {
+        const prevUrl = `/samples/${encodeURIComponent(sampleId)}/image${isTif ? "?preview=true" : ""}`;
+        const prevResp = await authFetch(prevUrl);
+        if (!prevResp.ok) throw new Error("Failed to load sample");
+        img = await decodeImageBlob(await prevResp.blob());
+        sampleImageCache.set(sampleId, img);
       }
-      await paintBlobToCanvas(previewBlob);
-      D.rawBlob = rawBlob;
+      paintDecodedImage(img);
+      D.rawBlob = null;
+      D.sampleId = sampleId;
       D.filename = meta.filename;
       D.sampleMeta = meta;
       resetDetectionOutputs();
@@ -470,22 +465,32 @@
     $("#hudR").textContent = "Reading upload...";
     $("#runBtn").disabled = true;
     try {
-      const fd = new FormData();
-      fd.append("file", file, file.name);
-      const prevResp = await authFetch("/preview", { method: "POST", body: fd });
-      if (!prevResp.ok) {
-        const body = await prevResp.json().catch(() => ({}));
-        throw new Error(body.detail || "HTTP " + prevResp.status);
-      }
-      const previewBlob = await prevResp.blob();
-      await paintBlobToCanvas(previewBlob);
+      const isTif = /\.tiff?$/i.test(file.name);
+      let geoGsd = null;
+      let geoCrs = null;
+      let bands = "3";
+      let dtype = "uint8";
 
-      const geoGsd = prevResp.headers.get("X-Geo-GSD");
-      const geoCrs = prevResp.headers.get("X-Geo-CRS");
-      const bands = prevResp.headers.get("X-Source-Bands") || "3";
-      const dtype = prevResp.headers.get("X-Source-Dtype") || "uint8";
+      if (isTif) {
+        const fd = new FormData();
+        fd.append("file", file, file.name);
+        const prevResp = await authFetch("/preview", { method: "POST", body: fd });
+        if (!prevResp.ok) {
+          const body = await prevResp.json().catch(() => ({}));
+          throw new Error(body.detail || "HTTP " + prevResp.status);
+        }
+        paintDecodedImage(await decodeImageBlob(await prevResp.blob()));
+        geoGsd = prevResp.headers.get("X-Geo-GSD");
+        geoCrs = prevResp.headers.get("X-Geo-CRS");
+        bands = prevResp.headers.get("X-Source-Bands") || "3";
+        dtype = prevResp.headers.get("X-Source-Dtype") || "uint8";
+      } else {
+        // Decode PNG/JPEG directly in the browser (0 ms network round-trip)
+        paintDecodedImage(await decodeImageBlob(file));
+      }
 
       D.rawBlob = file;
+      D.sampleId = null;
       D.filename = file.name;
       D.sampleMeta = null;
       resetDetectionOutputs();
@@ -541,13 +546,13 @@
   });
 
   async function runDetect() {
-    if (D.running || !D.rawBlob) return;
+    if (D.running || (!D.rawBlob && !D.sampleId)) return;
     D.running = true;
     const btn = $("#runBtn");
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span>Detecting...';
     setStep("tile");
-    $("#hudR").textContent = "Sending image to POST /detect...";
+    $("#hudR").textContent = D.sampleId ? "Running detection on server..." : "Uploading & running detection...";
     $("#inv").innerHTML = '<span class="chip mut"><span class="spinner"></span>Running real pipeline on server</span>';
 
     try {
@@ -559,11 +564,18 @@
       const gsdVal = parseFloat($("#gsd").value);
       if (!Number.isNaN(gsdVal) && gsdVal > 0) params.set("gsd", String(gsdVal));
 
-      const fd = new FormData();
-      fd.append("file", D.rawBlob, D.filename || "scene.png");
       setStep("detect");
-
-      const resp = await authFetch("/detect?" + params.toString(), { method: "POST", body: fd });
+      let resp;
+      if (D.sampleId) {
+        resp = await authFetch(
+          `/samples/${encodeURIComponent(D.sampleId)}/detect?` + params.toString(),
+          { method: "POST" }
+        );
+      } else {
+        const fd = new FormData();
+        fd.append("file", D.rawBlob, D.filename || "scene.png");
+        resp = await authFetch("/detect?" + params.toString(), { method: "POST", body: fd });
+      }
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}));
         throw new Error(body.detail || "HTTP " + resp.status);
@@ -594,16 +606,6 @@
             (d, i) => `<tr data-i="${i}"><td>${d.id}</td><td class="mono">${d.x0.toFixed(1)}</td><td class="mono">${d.y0.toFixed(1)}</td><td class="mono">${d.x1.toFixed(1)}</td><td class="mono">${d.y1.toFixed(1)}</td><td class="mono">${d.score.toFixed(3)}</td></tr>`
           )
           .join("");
-        $$("#rows tr").forEach((tr) => {
-          tr.onmouseenter = () => {
-            D.hover = +tr.dataset.i;
-            drawOverlay();
-          };
-          tr.onmouseleave = () => {
-            D.hover = -1;
-            drawOverlay();
-          };
-        });
       }
 
       const metaCopy = { ...data };
@@ -625,6 +627,20 @@
   }
 
   $("#runBtn").onclick = runDetect;
+  $("#rows").addEventListener("mouseover", (e) => {
+    const tr = e.target.closest("tr[data-i]");
+    const next = tr ? +tr.dataset.i : -1;
+    if (next !== D.hover) {
+      D.hover = next;
+      scheduleOverlay();
+    }
+  });
+  $("#rows").addEventListener("mouseleave", () => {
+    if (D.hover !== -1) {
+      D.hover = -1;
+      scheduleOverlay();
+    }
+  });
 
   function buildCsv() {
     if (!D.lastResp) return "";
@@ -934,10 +950,18 @@
 
     for (const img of $$("[data-sample-thumb]", $("#atlasGrid"))) {
       const sid = img.dataset.sampleThumb;
-      authFetch(`/samples/${encodeURIComponent(sid)}/image?preview=true`)
+      if (thumbUrlCache.has(sid)) {
+        img.src = thumbUrlCache.get(sid);
+        continue;
+      }
+      authFetch(`/samples/${encodeURIComponent(sid)}/image?thumb=true`)
         .then((r) => (r.ok ? r.blob() : null))
         .then((blob) => {
-          if (blob) img.src = URL.createObjectURL(blob);
+          if (blob) {
+            const url = URL.createObjectURL(blob);
+            thumbUrlCache.set(sid, url);
+            img.src = url;
+          }
         })
         .catch(() => {});
     }
@@ -1223,27 +1247,24 @@
 
   async function loadRealPatch(patchId) {
     try {
-      const [metaResp, imgResp] = await Promise.all([
-        authFetch(`/lab/patches/${encodeURIComponent(patchId)}`),
-        authFetch(`/lab/patches/${encodeURIComponent(patchId)}/image`),
-      ]);
-      if (!metaResp.ok || !imgResp.ok) throw new Error("Failed to load patch " + patchId);
-      const patch = await metaResp.json();
-      const blob = await imgResp.blob();
-      const url = URL.createObjectURL(blob);
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Could not decode patch image"));
-        el.src = url;
-      });
-      URL.revokeObjectURL(url);
-      L.patch = patch;
-      L.img = img;
+      let cached = labPatchCache.get(patchId);
+      if (!cached) {
+        const [metaResp, imgResp] = await Promise.all([
+          authFetch(`/lab/patches/${encodeURIComponent(patchId)}`),
+          authFetch(`/lab/patches/${encodeURIComponent(patchId)}/image`),
+        ]);
+        if (!metaResp.ok || !imgResp.ok) throw new Error("Failed to load patch " + patchId);
+        const patch = await metaResp.json();
+        const img = await decodeImageBlob(await imgResp.blob());
+        cached = { patch, img };
+        labPatchCache.set(patchId, cached);
+      }
+      L.patch = cached.patch;
+      L.img = cached.img;
       L.marks = [];
       L.mode = 1;
-      lc.width = patch.width;
-      lc.height = patch.height;
+      lc.width = cached.patch.width;
+      lc.height = cached.patch.height;
       lblPaint();
     } catch (ex) {
       toast(ex.message || "Could not load patch");
@@ -1384,6 +1405,8 @@
 
   /* Boot sequence */
   async function initProtectedData() {
+    const hashView = location.hash.slice(1) || "detect";
+    show(hashView);
     const resp = await authFetch("/samples");
     if (!resp.ok) throw new Error("Could not load sample catalog");
     const data = await resp.json();
@@ -1391,10 +1414,8 @@
     renderSampleStrip("all");
     if (samplesCatalog.length) {
       const first = samplesCatalog.find((s) => s.id === "indus_hill_scene") || samplesCatalog[0];
-      await selectSample(first.id);
+      selectSample(first.id);
     }
-    const hashView = location.hash.slice(1) || "detect";
-    show(hashView);
   }
 
   (async function boot() {

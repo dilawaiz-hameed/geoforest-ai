@@ -122,6 +122,15 @@ class TestWebAndDataEndpoints:
         assert st.status_code == 200
         assert st.text == "ok"
 
+        fav = client.get("/favicon.ico")
+        assert fav.status_code == 200
+        assert "svg" in fav.headers["content-type"]
+        assert "max-age=" in fav.headers.get("cache-control", "")
+
+        css = client.get("/static/styles.css")
+        assert css.status_code == 200
+        assert "max-age=" in css.headers.get("cache-control", "")
+
     def test_samples_endpoints_and_geotiff_preview(self, client: TestClient) -> None:
         listing = client.get("/samples")
         assert listing.status_code == 200
@@ -135,8 +144,21 @@ class TestWebAndDataEndpoints:
         preview = client.get("/samples/neon_abby_063/image?preview=true")
         assert preview.status_code == 200
         assert preview.headers["content-type"] == "image/png"
+        assert "max-age=" in preview.headers.get("cache-control", "")
         im = Image.open(io.BytesIO(preview.content))
         assert im.size == (400, 400)
+
+        thumb = client.get("/samples/indus_hill_scene/image?thumb=true")
+        assert thumb.status_code == 200
+        assert thumb.headers["content-type"] == "image/jpeg"
+        th_img = Image.open(io.BytesIO(thumb.content))
+        assert max(th_img.size) <= 360
+
+        det = client.post("/samples/neon_abby_063/detect?tile_size=256&overlap=0.2")
+        assert det.status_code == 200
+        det_body = det.json()
+        assert det_body["count"] + det_body["duplicates_removed"] == det_body["raw_count"]
+        assert client.post("/samples/nope/detect").status_code == 404
 
         assert client.get("/samples/nope/image").status_code == 404
 
@@ -216,6 +238,7 @@ class TestWebAndDataEndpoints:
         for path in ("/samples", "/coverage", "/lab/summary", "/lab/patches/m1"):
             assert authed_client.get(path).status_code == 401
         assert authed_client.post("/batch/ingest?area=neon").status_code == 401
+        assert authed_client.post("/samples/neon_abby_063/detect").status_code == 401
 
         login = authed_client.post(
             "/auth/login", json={"username": "panel", "password": "secret123"}

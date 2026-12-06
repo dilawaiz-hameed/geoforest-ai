@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GeoForest AI — Spatial Glass Dashboard</title>
+<title>GeoForest AI — Tree Crown Detection &amp; Forest Mapping</title>
+<link rel="icon" href="/favicon.ico">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -24,11 +25,6 @@
     <symbol id="i-dl" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></symbol>
   </defs>
 </svg>
-
-<div class="aurora" aria-hidden="true">
-  <div class="blob a"><i></i></div><div class="blob b"><i></i></div><div class="blob c"><i></i></div><div class="blob d"><i></i></div>
-</div>
-<div class="grain" aria-hidden="true"></div>
 
 <!-- Real login-only gate (hidden automatically if /health auth_required=false) -->
 <div class="gate gone" id="gate">
@@ -382,13 +378,12 @@
             <div class="callout mt" id="stNote"></div>
           </div>
           <div class="glass card">
-            <h3>Live Architecture &amp; CI/CD</h3><div class="eyebrow">Single-process FastAPI + Spatial Glass SPA</div>
+            <h3>Live Architecture &amp; CI/CD</h3><div class="eyebrow">Single-process FastAPI + Native Web UI</div>
             <div class="chain mt">
-              <span class="node">Spatial Glass SPA</span><span class="arrow">&rarr;</span>
-              <span class="node">FastAPI (/health, /auth/login, /detect, /batch/ingest, /coverage, /lab)</span><span class="arrow">&rarr;</span>
-              <span class="node">Docker (INSTALL_ML switch)</span><span class="arrow">&rarr;</span>
+              <span class="node">Web Dashboard</span><span class="arrow">&rarr;</span>
+              <span class="node">FastAPI (/health, /auth/login, /detect, /samples, /batch/ingest, /coverage, /lab)</span><span class="arrow">&rarr;</span>
               <span class="node">GitHub Actions CI/CD</span><span class="arrow">&rarr;</span>
-              <span class="node">OCI Cloud VM (HTTPS + Auth) &amp; Render Fallback</span>
+              <span class="node">OCI VM Native systemd + Caddy HTTPS &amp; Render Fallback</span>
             </div>
             <div class="stats mt">
               <div class="stat"><div class="n">99%</div><div class="l">Core coverage</div></div>
@@ -409,6 +404,6 @@
   </main>
 </div>
 <div class="glass toast" id="toast" role="status"></div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js" defer></script>
 </body>
 </html>

@@ -7,12 +7,16 @@ import json
 import logging
 import mimetypes
 import os
+from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
@@ -41,14 +45,32 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 MAX_EDGE_PX = 4096
+THUMB_MAX_EDGE_PX = 360
 GEOTIFF_PIXEL_SCALE_TAG = 33550
 WEB_DIR = REPO_ROOT / "app" / "web"
+
+_FAVICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    b'<rect width="32" height="32" rx="8" fill="#18794e"/>'
+    b'<path d="M16 5l7 9h-4l5 7h-6v6h-4v-6H8l5-7H9z" fill="#fff"/>'
+    b"</svg>"
+)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if os.environ.get("GEOFOREST_PRELOAD") == "1":
+        await run_in_threadpool(detector)
+    yield
+
 
 app = FastAPI(
     title="GeoForest AI",
     version=__version__,
     summary="Individual tree detection and counting from satellite imagery.",
+    lifespan=_lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -56,19 +78,68 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def _static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=300")
+    return response
+
+
 if WEB_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
 _detector = None
 
 
+def _configure_torch_threads() -> None:
+    raw = os.environ.get("GEOFOREST_TORCH_THREADS", "").strip()
+    if not raw:
+        return
+    try:
+        threads = int(raw)
+        if threads > 0:
+            import torch
+
+            torch.set_num_threads(threads)
+    except Exception:
+        logger.debug("skipping torch thread configuration", exc_info=True)
+
+
 def detector():
-    """Load the detector once, on first request rather than at import."""
+    """Load the detector once, on first request (or startup if GEOFOREST_PRELOAD=1)."""
     global _detector
     if _detector is None:
+        _configure_torch_threads()
         _detector = get_detector()
         logger.info("detector ready: %s", _detector.name)
     return _detector
+
+
+@lru_cache(maxsize=64)
+def _cached_sample_render(path_str: str, mtime_ns: int, mode: str) -> tuple[bytes, str]:
+    """Render and cache sample image bytes (raw, preview PNG, or compact JPEG thumb)."""
+    del mtime_ns  # included in cache key to invalidate if the file changes on disk
+    path = Path(path_str)
+    if mode == "thumb":
+        if path.suffix.lower() in {".tif", ".tiff"}:
+            img = Image.fromarray(ingest_file(path).image)
+        else:
+            img = Image.open(path).convert("RGB")
+        img.thumbnail((THUMB_MAX_EDGE_PX, THUMB_MAX_EDGE_PX), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=82, optimize=True)
+        return buf.getvalue(), "image/jpeg"
+
+    if mode == "preview" and path.suffix.lower() in {".tif", ".tiff"}:
+        scene = ingest_file(path)
+        buf = io.BytesIO()
+        Image.fromarray(scene.image).save(buf, format="PNG", compress_level=6)
+        return buf.getvalue(), "image/png"
+
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return path.read_bytes(), media_type
 
 
 def geotiff_gsd(image: Image.Image) -> float | None:
@@ -148,11 +219,24 @@ def require_auth(
 
 @app.get("/", include_in_schema=False)
 def index() -> Response:
-    """Serve the Spatial Glass web interface."""
+    """Serve the GeoForest AI web interface."""
     index_path = WEB_DIR / "index.html"
     if not index_path.is_file():
         return PlainTextResponse("GeoForest AI API is running.", status_code=200)
-    return FileResponse(index_path, media_type="text/html; charset=utf-8")
+    return FileResponse(
+        index_path,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(
+        content=_FAVICON_SVG,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/_stcore/health", include_in_schema=False)
@@ -192,30 +276,14 @@ def login(credentials: LoginRequest) -> LoginResponse:
     return LoginResponse(token=issue_token(username), username=username)
 
 
-@app.post(
-    "/detect",
-    response_model=DetectResponse,
-    dependencies=[Depends(require_auth)],
-)
-async def detect(
-    file: UploadFile = File(...),
-    tile_size: int = 400,
-    overlap: float = 0.25,
-    iou_threshold: float = 0.3,
-    gsd: float | None = None,
+def _run_detect_bytes(
+    payload: bytes,
+    *,
+    tile_size: int,
+    overlap: float,
+    iou_threshold: float,
+    gsd: float | None,
 ) -> DetectResponse:
-    """Detect and count tree crowns in an uploaded scene.
-
-    ``gsd`` is the scene's metres per pixel. It is read from a GeoTIFF when
-    omitted, and a fine-tuned model refuses a scene without it.
-    """
-    payload = await file.read()
-    if len(payload) > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
-        )
-
     try:
         source = Image.open(io.BytesIO(payload))
         if gsd is None:
@@ -247,17 +315,72 @@ async def detect(
     return DetectResponse(**result.to_summary(), detections=result.to_records())
 
 
-@app.post("/preview", dependencies=[Depends(require_auth)])
-async def preview_image(file: UploadFile = File(...)) -> Response:
-    """Normalise an uploaded image or GeoTIFF to 8-bit PNG for browser display."""
+@app.post(
+    "/detect",
+    response_model=DetectResponse,
+    dependencies=[Depends(require_auth)],
+)
+async def detect(
+    file: UploadFile = File(...),
+    tile_size: int = 400,
+    overlap: float = 0.25,
+    iou_threshold: float = 0.3,
+    gsd: float | None = None,
+) -> DetectResponse:
+    """Detect and count tree crowns in an uploaded scene.
+
+    ``gsd`` is the scene's metres per pixel. It is read from a GeoTIFF when
+    omitted, and a fine-tuned model refuses a scene without it.
+    """
     payload = await file.read()
     if len(payload) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
             detail=f"file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
         )
+    return await run_in_threadpool(
+        _run_detect_bytes,
+        payload,
+        tile_size=tile_size,
+        overlap=overlap,
+        iou_threshold=iou_threshold,
+        gsd=gsd,
+    )
+
+
+@app.post(
+    "/samples/{sample_id}/detect",
+    response_model=DetectResponse,
+    dependencies=[Depends(require_auth)],
+)
+async def detect_sample(
+    sample_id: str,
+    tile_size: int = 400,
+    overlap: float = 0.25,
+    iou_threshold: float = 0.3,
+    gsd: float | None = None,
+) -> DetectResponse:
+    """Run detection directly on a bundled sample without re-uploading it."""
     try:
-        scene = ingest_bytes(payload, source_id=file.filename or "upload.img")
+        meta, path = get_sample(sample_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    effective_gsd = gsd if gsd is not None else meta.get("gsd_m")
+    payload = await run_in_threadpool(path.read_bytes)
+    return await run_in_threadpool(
+        _run_detect_bytes,
+        payload,
+        tile_size=tile_size,
+        overlap=overlap,
+        iou_threshold=iou_threshold,
+        gsd=effective_gsd,
+    )
+
+
+def _render_preview_bytes(payload: bytes, filename: str) -> Response:
+    try:
+        scene = ingest_bytes(payload, source_id=filename)
     except ValueError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
 
@@ -268,7 +391,7 @@ async def preview_image(file: UploadFile = File(...)) -> Response:
         )
 
     buf = io.BytesIO()
-    Image.fromarray(scene.image).save(buf, format="PNG")
+    Image.fromarray(scene.image).save(buf, format="PNG", compress_level=6)
     headers = {
         "X-Image-Width": str(scene.provenance.width),
         "X-Image-Height": str(scene.provenance.height),
@@ -282,6 +405,20 @@ async def preview_image(file: UploadFile = File(...)) -> Response:
     return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
 
 
+@app.post("/preview", dependencies=[Depends(require_auth)])
+async def preview_image(file: UploadFile = File(...)) -> Response:
+    """Normalise an uploaded image or GeoTIFF to 8-bit PNG for browser display."""
+    payload = await file.read()
+    if len(payload) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
+        )
+    return await run_in_threadpool(
+        _render_preview_bytes, payload, file.filename or "upload.img"
+    )
+
+
 @app.get("/samples", dependencies=[Depends(require_auth)])
 def get_samples(area: str | None = None, purpose: str | None = None) -> dict[str, Any]:
     """List curated real imagery samples across study areas."""
@@ -289,8 +426,10 @@ def get_samples(area: str | None = None, purpose: str | None = None) -> dict[str
 
 
 @app.get("/samples/{sample_id}/image", dependencies=[Depends(require_auth)])
-def get_sample_image(sample_id: str, preview: bool = False) -> Response:
-    """Serve raw sample bytes or a browser-renderable 8-bit PNG preview."""
+def get_sample_image(
+    sample_id: str, preview: bool = False, thumb: bool = False
+) -> Response:
+    """Serve cached raw sample bytes, 8-bit PNG preview, or compact JPEG thumbnail."""
     try:
         meta, path = get_sample(sample_id)
     except (KeyError, FileNotFoundError) as exc:
@@ -301,18 +440,14 @@ def get_sample_image(sample_id: str, preview: bool = False) -> Response:
         "X-Sample-Area": str(meta.get("area", "")),
         "X-Sample-Licence": str(meta.get("licence", "")),
         "X-Sample-Filename": path.name,
+        "Cache-Control": "private, max-age=3600",
     }
     if meta.get("gsd_m") is not None:
         headers["X-Sample-GSD"] = str(meta["gsd_m"])
 
-    if preview and path.suffix.lower() in {".tif", ".tiff"}:
-        scene = ingest_file(path)
-        buf = io.BytesIO()
-        Image.fromarray(scene.image).save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
-
-    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+    mode = "thumb" if thumb else ("preview" if preview else "raw")
+    content, media_type = _cached_sample_render(str(path), path.stat().st_mtime_ns, mode)
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 def _record_ingested_scene(
@@ -355,21 +490,18 @@ def _record_ingested_scene(
     return row, manifest_rec
 
 
-@app.post("/batch/ingest", dependencies=[Depends(require_auth)])
-async def batch_ingest(
-    files: list[UploadFile] | None = File(default=None),
-    area: str | None = None,
-    include_edge_cases: bool = False,
-    run_detection: bool = False,
+def _run_batch_ingest(
+    uploaded_payloads: list[tuple[str, bytes]] | None,
+    *,
+    area: str | None,
+    include_edge_cases: bool,
+    run_detection: bool,
 ) -> dict[str, Any]:
-    """Run real M0 batch ingestion (FR35-FR38) over uploads or curated area samples."""
     rows: list[dict[str, Any]] = []
     manifest_records: list[dict[str, Any]] = []
 
-    if files:
-        for upload in files:
-            name = upload.filename or "unnamed"
-            payload = await upload.read()
+    if uploaded_payloads:
+        for name, payload in uploaded_payloads:
             if len(payload) > MAX_UPLOAD_BYTES:
                 rows.append(
                     {
@@ -474,6 +606,28 @@ async def batch_ingest(
     }
 
 
+@app.post("/batch/ingest", dependencies=[Depends(require_auth)])
+async def batch_ingest(
+    files: list[UploadFile] | None = File(default=None),
+    area: str | None = None,
+    include_edge_cases: bool = False,
+    run_detection: bool = False,
+) -> dict[str, Any]:
+    """Run real M0 batch ingestion (FR35-FR38) over uploads or curated area samples."""
+    uploaded_payloads: list[tuple[str, bytes]] | None = None
+    if files:
+        uploaded_payloads = [
+            (upload.filename or "unnamed", await upload.read()) for upload in files
+        ]
+    return await run_in_threadpool(
+        _run_batch_ingest,
+        uploaded_payloads,
+        area=area,
+        include_edge_cases=include_edge_cases,
+        run_detection=run_detection,
+    )
+
+
 @app.get("/coverage", dependencies=[Depends(require_auth)])
 def coverage() -> dict[str, Any]:
     """Return real area coverage, Sentinel-2 cell totals, and FYP-2 gap inventory."""
@@ -503,4 +657,9 @@ def lab_patch_image(patch_id: str) -> Response:
         _, path = load_lab_patch(patch_id)
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return Response(content=path.read_bytes(), media_type="image/jpeg")
+    content, media_type = _cached_sample_render(str(path), path.stat().st_mtime_ns, "raw")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
