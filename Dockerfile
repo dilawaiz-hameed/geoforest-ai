@@ -43,6 +43,8 @@ COPY pyproject.toml ./
 COPY src/ ./src/
 COPY api/ ./api/
 COPY app/ ./app/
+COPY assets/ ./assets/
+COPY results/ ./results/
 COPY start.sh ./
 RUN chmod +x start.sh && chown -R app:app /app /home/app
 
