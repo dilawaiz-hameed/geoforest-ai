@@ -79,11 +79,101 @@ jobs:
           SERVICE_URL: ${{ vars.SERVICE_URL }}
         run: |
           {
-            echo "### Deployment"
+            echo "### Render Deployment"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Commit | \`${GITHUB_SHA::7}\` |"
             echo "| Status | ${{ job.status }} |"
             echo "| URL | ${SERVICE_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-vm:
+    name: Deploy to OCI VM
+    runs-on: ubuntu-latest
+    environment:
+      name: oci-production
+      url: ${{ vars.OCI_SERVICE_URL }}
+    steps:
+      - name: Check VM deployment configuration
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+        run: |
+          missing=0
+          [ -n "$OCI_HOST" ] || { echo "::error::secret OCI_HOST is not set"; missing=1; }
+          [ -n "$OCI_USER" ] || { echo "::error::secret OCI_USER is not set"; missing=1; }
+          [ -n "$OCI_SSH_KEY" ] || { echo "::error::secret OCI_SSH_KEY is not set"; missing=1; }
+          [ -n "$OCI_SERVICE_URL" ] || { echo "::error::variable OCI_SERVICE_URL is not set"; missing=1; }
+          exit $missing
+
+      - name: Configure SSH access
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_deploy_key
+          chmod 600 ~/.ssh/oci_deploy_key
+          ssh-keyscan -H "$OCI_HOST" >> ~/.ssh/known_hosts
+
+      - name: Trigger locked deploy entrypoint on VM
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          # The deploy key is restricted on the VM via authorized_keys forced-command
+          # to /usr/local/bin/geoforest-deploy, which accepts only a 40-char hex SHA.
+          ssh -i ~/.ssh/oci_deploy_key "${OCI_USER}@${OCI_HOST}" "${TARGET_SHA}"
+
+      - name: Verify public HTTPS deployment and build SHA
+        env:
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request
+
+          base = os.environ["OCI_SERVICE_URL"].rstrip("/")
+          expected = os.environ["EXPECTED_SHA"][:7]
+
+          for attempt in range(1, 16):
+              try:
+                  with urllib.request.urlopen(f"{base}/_stcore/health", timeout=20) as r_ui:
+                      ui_body = r_ui.read().decode("utf-8").strip()
+                  with urllib.request.urlopen(f"{base}/api/health", timeout=20) as r_api:
+                      health = json.loads(r_api.read().decode("utf-8"))
+                  if ui_body == "ok" and str(health.get("build_sha", "")).startswith(expected):
+                      assert health.get("detector") == "deepforest", health
+                      assert health.get("is_real_model") is True, health
+                      assert health.get("auth_required") is True, health
+                      print(
+                          f"Verified OCI VM deploy: sha={health['build_sha'][:7]} "
+                          f"detector={health['detector']} auth={health['auth_required']}"
+                      )
+                      break
+              except Exception as exc:
+                  print(f"attempt {attempt}: {exc}")
+              time.sleep(5)
+          else:
+              raise SystemExit(f"OCI VM health verification failed for {expected}")
+          PY
+
+      - name: Record VM deployment
+        if: always()
+        env:
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+        run: |
+          {
+            echo "### OCI VM Deployment"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${GITHUB_SHA::7}\` |"
+            echo "| Status | ${{ job.status }} |"
+            echo "| URL | ${OCI_SERVICE_URL} |"
           } >> "$GITHUB_STEP_SUMMARY"
