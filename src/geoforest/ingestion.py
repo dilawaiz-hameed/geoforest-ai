@@ -34,6 +34,7 @@ __all__ = [
     "SceneProvenance",
     "extract_geotiff_metadata",
     "infer_acquisition_date",
+    "ingest_bytes",
     "ingest_directory",
     "ingest_file",
     "ingest_url",
@@ -278,6 +279,24 @@ def _decode_bytes(
         geo=geo,
     )
     return IngestedScene(image=rgb, provenance=provenance)
+
+
+def ingest_bytes(
+    payload: bytes,
+    *,
+    source_id: str,
+    source_uri: str | None = None,
+    band_order: tuple[int, int, int] = (0, 1, 2),
+    acquisition_date: str | None = None,
+) -> IngestedScene:
+    """Ingest one in-memory image or GeoTIFF payload with metadata and provenance."""
+    return _decode_bytes(
+        payload,
+        source_id=source_id,
+        source_uri=source_uri or f"upload://{source_id}",
+        band_order=band_order,
+        acquisition_date=acquisition_date,
+    )
 
 
 def ingest_file(

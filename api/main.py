@@ -1,14 +1,20 @@
-"""FastAPI service exposing the core detection and counting module."""
+"""FastAPI service exposing detection, M0 batch ingestion, and the Spatial Glass UI."""
 
 from __future__ import annotations
 
 import io
+import json
 import logging
+import mimetypes
 import os
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
@@ -19,7 +25,16 @@ from geoforest.auth import (
     verify_credentials,
     verify_request_auth,
 )
+from geoforest.catalog import (
+    REPO_ROOT,
+    get_sample,
+    list_samples,
+    load_coverage_summary,
+    load_lab_patch,
+    load_lab_summary,
+)
 from geoforest.detector import get_detector
+from geoforest.ingestion import ingest_bytes, ingest_file
 from geoforest.pipeline import run_pipeline
 
 logger = logging.getLogger(__name__)
@@ -27,6 +42,7 @@ logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 MAX_EDGE_PX = 4096
 GEOTIFF_PIXEL_SCALE_TAG = 33550
+WEB_DIR = REPO_ROOT / "app" / "web"
 
 app = FastAPI(
     title="GeoForest AI",
@@ -39,6 +55,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+if WEB_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
 _detector = None
 
@@ -127,6 +146,21 @@ def require_auth(
     return principal
 
 
+@app.get("/", include_in_schema=False)
+def index() -> Response:
+    """Serve the Spatial Glass web interface."""
+    index_path = WEB_DIR / "index.html"
+    if not index_path.is_file():
+        return PlainTextResponse("GeoForest AI API is running.", status_code=200)
+    return FileResponse(index_path, media_type="text/html; charset=utf-8")
+
+
+@app.get("/_stcore/health", include_in_schema=False)
+def legacy_ui_health() -> PlainTextResponse:
+    """Health compatibility endpoint used by Render and OCI CD checks."""
+    return PlainTextResponse("ok")
+
+
 @app.get("/health", response_model=Health)
 def health() -> Health:
     active = detector()
@@ -211,3 +245,262 @@ async def detect(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return DetectResponse(**result.to_summary(), detections=result.to_records())
+
+
+@app.post("/preview", dependencies=[Depends(require_auth)])
+async def preview_image(file: UploadFile = File(...)) -> Response:
+    """Normalise an uploaded image or GeoTIFF to 8-bit PNG for browser display."""
+    payload = await file.read()
+    if len(payload) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
+        )
+    try:
+        scene = ingest_bytes(payload, source_id=file.filename or "upload.img")
+    except ValueError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+
+    if max(scene.provenance.width, scene.provenance.height) > MAX_EDGE_PX:
+        raise HTTPException(
+            status_code=413,
+            detail=f"image edge exceeds {MAX_EDGE_PX} px; tile it before upload",
+        )
+
+    buf = io.BytesIO()
+    Image.fromarray(scene.image).save(buf, format="PNG")
+    headers = {
+        "X-Image-Width": str(scene.provenance.width),
+        "X-Image-Height": str(scene.provenance.height),
+        "X-Source-Bands": str(scene.provenance.source_bands),
+        "X-Source-Dtype": scene.provenance.source_dtype,
+    }
+    if scene.provenance.geo.crs:
+        headers["X-Geo-CRS"] = scene.provenance.geo.crs
+    if scene.provenance.geo.gsd is not None:
+        headers["X-Geo-GSD"] = str(scene.provenance.geo.gsd)
+    return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
+
+
+@app.get("/samples", dependencies=[Depends(require_auth)])
+def get_samples(area: str | None = None, purpose: str | None = None) -> dict[str, Any]:
+    """List curated real imagery samples across study areas."""
+    return {"samples": list_samples(area=area, purpose=purpose)}
+
+
+@app.get("/samples/{sample_id}/image", dependencies=[Depends(require_auth)])
+def get_sample_image(sample_id: str, preview: bool = False) -> Response:
+    """Serve raw sample bytes or a browser-renderable 8-bit PNG preview."""
+    try:
+        meta, path = get_sample(sample_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    headers = {
+        "X-Sample-Id": sample_id,
+        "X-Sample-Area": str(meta.get("area", "")),
+        "X-Sample-Licence": str(meta.get("licence", "")),
+        "X-Sample-Filename": path.name,
+    }
+    if meta.get("gsd_m") is not None:
+        headers["X-Sample-GSD"] = str(meta["gsd_m"])
+
+    if preview and path.suffix.lower() in {".tif", ".tiff"}:
+        scene = ingest_file(path)
+        buf = io.BytesIO()
+        Image.fromarray(scene.image).save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
+
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+
+
+def _record_ingested_scene(
+    scene_obj,
+    *,
+    area_tag: str | None = None,
+    run_detection: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    prov = scene_obj.provenance
+    normalised = prov.source_dtype != "uint8" or prov.source_bands != 3
+    status = "normalised" if normalised else "accepted"
+    manifest_rec: dict[str, Any] = prov.to_dict()
+    if area_tag:
+        manifest_rec["area"] = area_tag
+    if run_detection:
+        active = detector()
+        det_res = run_pipeline(
+            scene_obj.image,
+            detector=active,
+            gsd=prov.geo.gsd,
+        )
+        manifest_rec["detection"] = det_res.to_summary()
+
+    row = {
+        "file": prov.source_id,
+        "format": Path(prov.source_id).suffix.lstrip(".").upper() or "IMG",
+        "width": prov.width,
+        "height": prov.height,
+        "bands": prov.source_bands,
+        "dtype": prov.source_dtype,
+        "crs": prov.geo.crs,
+        "bounds": list(prov.geo.bounds) if prov.geo.bounds else None,
+        "gsd_m": prov.geo.gsd,
+        "acquisition_date": prov.acquisition_date,
+        "sha256": prov.sha256[:16],
+        "status": status,
+        "reason": None,
+        "count": manifest_rec.get("detection", {}).get("count"),
+    }
+    return row, manifest_rec
+
+
+@app.post("/batch/ingest", dependencies=[Depends(require_auth)])
+async def batch_ingest(
+    files: list[UploadFile] | None = File(default=None),
+    area: str | None = None,
+    include_edge_cases: bool = False,
+    run_detection: bool = False,
+) -> dict[str, Any]:
+    """Run real M0 batch ingestion (FR35-FR38) over uploads or curated area samples."""
+    rows: list[dict[str, Any]] = []
+    manifest_records: list[dict[str, Any]] = []
+
+    if files:
+        for upload in files:
+            name = upload.filename or "unnamed"
+            payload = await upload.read()
+            if len(payload) > MAX_UPLOAD_BYTES:
+                rows.append(
+                    {
+                        "file": name,
+                        "format": Path(name).suffix.lstrip(".").upper() or "FILE",
+                        "bands": None,
+                        "dtype": None,
+                        "crs": None,
+                        "gsd_m": None,
+                        "status": "rejected",
+                        "reason": f"exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
+                    }
+                )
+                continue
+            try:
+                scene = ingest_bytes(payload, source_id=name)
+            except ValueError as exc:
+                rows.append(
+                    {
+                        "file": name,
+                        "format": Path(name).suffix.lstrip(".").upper() or "FILE",
+                        "bands": None,
+                        "dtype": None,
+                        "crs": None,
+                        "gsd_m": None,
+                        "status": "rejected",
+                        "reason": str(exc),
+                    }
+                )
+                continue
+            max_edge = max(scene.provenance.width, scene.provenance.height)
+            if max_edge > MAX_EDGE_PX:
+                rows.append(
+                    {
+                        "file": name,
+                        "format": Path(name).suffix.lstrip(".").upper() or "IMG",
+                        "bands": scene.provenance.source_bands,
+                        "dtype": scene.provenance.source_dtype,
+                        "crs": scene.provenance.geo.crs,
+                        "gsd_m": scene.provenance.geo.gsd,
+                        "status": "rejected",
+                        "reason": f"edge {max_edge} px exceeds {MAX_EDGE_PX}",
+                    }
+                )
+                continue
+            row, rec = _record_ingested_scene(scene, run_detection=run_detection)
+            rows.append(row)
+            manifest_records.append(rec)
+    else:
+        target_area = None if (not area or area == "all") else area
+        batch_samples = list_samples(area=target_area, purpose="batch")
+        for sample in batch_samples:
+            meta, path = get_sample(sample["id"])
+            scene = ingest_file(path, acquisition_date=meta.get("acquisition_date"))
+            row, rec = _record_ingested_scene(
+                scene,
+                area_tag=meta.get("area"),
+                run_detection=run_detection,
+            )
+            if row["gsd_m"] is None and meta.get("gsd_m") is not None:
+                row["gsd_m"] = meta["gsd_m"]
+                rec["geo"]["gsd"] = meta["gsd_m"]
+            if row["crs"] is None and meta.get("crs"):
+                row["crs"] = meta["crs"]
+                rec["geo"]["crs"] = meta["crs"]
+            rows.append(row)
+            manifest_records.append(rec)
+
+        if include_edge_cases:
+            try:
+                ingest_bytes(
+                    b"not-a-valid-tiff-payload", source_id="corrupt_tile_test.tif"
+                )
+            except ValueError as exc:
+                rows.append(
+                    {
+                        "file": "corrupt_tile_test.tif",
+                        "format": "TIF",
+                        "bands": None,
+                        "dtype": None,
+                        "crs": None,
+                        "gsd_m": None,
+                        "status": "rejected",
+                        "reason": str(exc),
+                    }
+                )
+
+    accepted = sum(1 for r in rows if r["status"] in {"accepted", "normalised"})
+    normalised = sum(1 for r in rows if r["status"] == "normalised")
+    rejected = sum(1 for r in rows if r["status"] == "rejected")
+    manifest_jsonl = "\n".join(json.dumps(rec) for rec in manifest_records)
+
+    return {
+        "summary": {
+            "total": len(rows),
+            "accepted": accepted,
+            "normalised": normalised,
+            "rejected": rejected,
+        },
+        "items": rows,
+        "manifest_jsonl": manifest_jsonl,
+    }
+
+
+@app.get("/coverage", dependencies=[Depends(require_auth)])
+def coverage() -> dict[str, Any]:
+    """Return real area coverage, Sentinel-2 cell totals, and FYP-2 gap inventory."""
+    return load_coverage_summary()
+
+
+@app.get("/lab/summary", dependencies=[Depends(require_auth)])
+def lab_summary() -> dict[str, Any]:
+    """Return real evaluation metrics from committed NEON and Pakistan hill CSVs."""
+    return load_lab_summary()
+
+
+@app.get("/lab/patches/{patch_id}", dependencies=[Depends(require_auth)])
+def lab_patch(patch_id: str) -> dict[str, Any]:
+    """Return real patch metadata, human hand labels, and model proposals (m1-m8)."""
+    try:
+        payload, _ = load_lab_patch(patch_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return payload
+
+
+@app.get("/lab/patches/{patch_id}/image", dependencies=[Depends(require_auth)])
+def lab_patch_image(patch_id: str) -> Response:
+    """Serve the real 786x786 image for Pakistan hill patch m1-m8."""
+    try:
+        _, path = load_lab_patch(patch_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=path.read_bytes(), media_type="image/jpeg")

@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoForest AI — Spatial Glass Dashboard</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l5.5 7h-3l4 5.5h-5V21h-3v-5.5h-5l4-5.5h-3z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4l6 2 5-2v14l-5 2-6-2-5 2V6z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.5 9.5A1.5 1.5 0 005.8 21h12.4a1.5 1.5 0 001.3-2.5L14 9V3"/><path d="M7.5 15h9"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 17H2z"/><path d="M12 10v5M12 18v.01"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 00-2 2v12a2 2 0 002 2h4M15 8l4 4-4 4M19 12H9"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></symbol>
+  </defs>
+</svg>
+
+<div class="aurora" aria-hidden="true">
+  <div class="blob a"><i></i></div><div class="blob b"><i></i></div><div class="blob c"><i></i></div><div class="blob d"><i></i></div>
+</div>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- Real login-only gate (hidden automatically if /health auth_required=false) -->
+<div class="gate gone" id="gate">
+  <div class="glass gate-card">
+    <div class="logo"><svg><use href="#i-logo"/></svg></div>
+    <h1>GeoForest AI</h1>
+    <p>Tree crown detection and cross-resolution forest mapping.</p>
+    <form id="loginForm" autocomplete="off">
+      <div class="field" style="margin-top:0"><label for="u">Account</label><input id="u" type="text" placeholder="Authorised account name" required></div>
+      <div class="field"><label for="p">Password</label><input id="p" type="password" placeholder="Password" required></div>
+      <div class="gate-err" id="gateErr" role="alert"></div>
+      <button class="btn primary" id="loginBtn" type="submit" style="width:100%;margin-top:12px">Sign in</button>
+    </form>
+    <div class="gate-note"><svg><use href="#i-lock"/></svg>Login-only access for authorised accounts. No public self sign-up.</div>
+  </div>
+</div>
+
+<div class="shell" id="shell">
+  <aside class="glass sidebar" aria-label="Modules">
+    <div class="brand"><div class="logo"><svg><use href="#i-logo"/></svg></div><div><b>GeoForest AI</b><span>FAST-NUCES &times; RESOLVE, NSTP</span></div></div>
+    <nav class="nav" role="tablist" aria-label="Modules">
+      <button role="tab" id="t-detect" data-view="detect" aria-selected="true"><svg><use href="#i-scan"/></svg>Detect &amp; Count</button>
+      <button role="tab" id="t-batch" data-view="batch" aria-selected="false"><svg><use href="#i-layers"/></svg>Batch Ingestion</button>
+      <button role="tab" id="t-coverage" data-view="coverage" aria-selected="false"><svg><use href="#i-map"/></svg>Area Coverage</button>
+      <button role="tab" id="t-lab" data-view="lab" aria-selected="false"><svg><use href="#i-flask"/></svg>Training Lab</button>
+      <button role="tab" id="t-status" data-view="status" aria-selected="false"><svg><use href="#i-pulse"/></svg>Service Status</button>
+    </nav>
+    <div class="side-foot">
+      <span class="pill" id="sidePill"><span class="dot"></span><span id="sidePillTxt">Checking service...</span></span>
+      <button class="ghost" id="signOut" hidden><svg><use href="#i-out"/></svg>Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="topbar">
+      <div><div class="eyebrow" id="crumb">Module 1</div><h1 class="h-title" id="pageTitle">Detect and count</h1></div>
+      <div class="top-actions">
+        <span class="pill" id="topPill"><span class="dot"></span><span id="topPillTxt">Connecting...</span></span>
+        <button class="ghost" id="themeBtn" aria-label="Toggle light and dark theme"><svg><use href="#i-sun"/></svg><span id="themeTxt">Theme</span></button>
+      </div>
+    </div>
+
+    <div id="stubBanner" class="banner" hidden>
+      <svg><use href="#i-warn"/></svg>
+      <div>PIPELINE CHECK, NOT A MEASUREMENT<small>The running detector is a placeholder stub (is_real_model = false). Counts verify the tiling and merge pipeline only.</small></div>
+    </div>
+
+    <!-- MODULE 1: DETECT & COUNT -->
+    <section class="view on" id="v-detect" aria-labelledby="t-detect">
+      <div class="cols">
+        <div class="stack">
+          <div class="glass card">
+            <div class="row between" style="margin-bottom:8px">
+              <div><h3>Real Sample Library</h3><div class="eyebrow">Click any real scene across study areas, or upload your own PNG / JPG / GeoTIFF</div></div>
+              <div class="seg" id="areaFilter" role="group" aria-label="Filter samples by area">
+                <button data-area="all" aria-pressed="true">All</button>
+                <button data-area="indus-hills" aria-pressed="false">Indus Hills</button>
+                <button data-area="swat" aria-pressed="false">Swat</button>
+                <button data-area="neon" aria-pressed="false">US NEON</button>
+              </div>
+            </div>
+            <div class="sample-strip" id="sampleStrip"></div>
+          </div>
+
+          <div class="glass card">
+            <div class="row between" style="margin-bottom:10px">
+              <div><h3 id="sceneTitle">Select or upload a scene</h3><div class="eyebrow" id="sceneSub">Real satellite / aerial imagery</div></div>
+              <div class="toolbar">
+                <button class="btn primary" id="runBtn" type="button" disabled><svg><use href="#i-play"/></svg>Detect &amp; count</button>
+              </div>
+            </div>
+            <div class="stepper" id="stepper" aria-live="polite">
+              <span data-s="load">Load scene</span>
+              <span data-s="tile">Tile grid</span>
+              <span data-s="detect">API Detect</span>
+              <span data-s="merge">Cross-tile NMS</span>
+              <span data-s="count">Reconciled count</span>
+            </div>
+            <div class="scene-wrap" id="sceneWrap">
+              <div class="scene-stage">
+                <canvas id="base" width="600" height="400" aria-label="Active satellite or aerial scene"></canvas>
+                <canvas id="over" width="600" height="400" aria-label="Crown detection overlay"></canvas>
+              </div>
+              <div class="scene-hud">
+                <span class="hud" id="hudL">Loading sample catalog...</span>
+                <span class="hud" id="hudR">Ready</span>
+              </div>
+            </div>
+            <div class="toolbar mt">
+              <label class="check"><input type="checkbox" id="showGrid" checked> Tile grid</label>
+              <label class="check"><input type="checkbox" id="showScore"> Scores</label>
+              <span class="sp"></span>
+              <div class="drop" id="drop" tabindex="0">Drop PNG, JPG or GeoTIFF (up to 32 MB / 4096 px) or <u>browse</u><input type="file" id="file" accept=".png,.jpg,.jpeg,.tif,.tiff" class="sr"></div>
+            </div>
+            <div id="sceneNote" class="callout mt" style="display:none"></div>
+          </div>
+
+          <div class="stats" id="stats">
+            <div class="stat hero"><div class="n" id="sCount">0</div><div class="l">Trees counted</div></div>
+            <div class="stat"><div class="n" id="sRaw">0</div><div class="l">Raw detections</div></div>
+            <div class="stat"><div class="n" id="sDup">0</div><div class="l">Duplicates merged</div></div>
+            <div class="stat"><div class="n" id="sTiles">0</div><div class="l">Tiles processed</div></div>
+          </div>
+
+          <div class="glass card" id="resultCard">
+            <div class="row between">
+              <div class="invariant" id="inv"><span class="chip mut">Run detection on a real scene to see reconciled counts</span></div>
+              <div class="eyebrow mono" id="elapsed">elapsed - | detector -</div>
+            </div>
+            <div class="row between mt">
+              <h3>Crown boxes</h3>
+              <div class="toolbar">
+                <button class="ghost" id="dlCsv" type="button"><svg><use href="#i-dl"/></svg>Download CSV</button>
+                <button class="ghost" id="copyCsv" type="button"><svg><use href="#i-copy"/></svg>Copy CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap mt" style="margin-top:10px">
+              <table>
+                <thead><tr><th>#</th><th>x0</th><th>y0</th><th>x1</th><th>y1</th><th>score</th></tr></thead>
+                <tbody id="rows"><tr><td colspan="6" style="text-align:center;color:var(--faint);padding:20px">No detections yet.</td></tr></tbody>
+              </table>
+            </div>
+            <details class="mt"><summary>Run metadata (JSON)</summary><pre id="meta">{}</pre><div class="row mt"><button class="ghost" id="copyMeta" type="button"><svg><use href="#i-copy"/></svg>Copy JSON</button></div></details>
+          </div>
+        </div>
+
+        <aside class="stack inspector" aria-label="Inspector">
+          <div class="glass md card">
+            <h3>Active Detector</h3><div class="eyebrow">Reported live by GET /health</div>
+            <div class="callout mt" id="detNote">Connecting to backend...</div>
+          </div>
+          <div class="glass md card">
+            <h3>Parameters</h3><div class="eyebrow">Scene scale &amp; tiling</div>
+            <div class="field">
+              <label for="gsd">Resolution (m/px) <span class="chip mut" id="gsdSrc">auto</span></label>
+              <input id="gsd" type="number" min="0.02" max="2" step="0.005" placeholder="Auto from GeoTIFF or sample">
+              <div class="hint" id="gsdHint">Optional for released weights; required for fine-tuned weights.</div>
+            </div>
+            <div class="field"><div class="lab"><label for="tile" style="display:inline">Tile size</label><output id="tileO">400 px</output></div><input id="tile" type="range" min="128" max="640" step="8" value="400"><div class="hint" id="tileHint">400 px window</div></div>
+            <div class="field"><div class="lab"><label for="ovl" style="display:inline">Tile overlap</label><output id="ovlO">0.25</output></div><input id="ovl" type="range" min="0" max="0.5" step="0.05" value="0.25"></div>
+            <div class="field"><div class="lab"><label for="iou" style="display:inline">Merge IoU threshold</label><output id="iouO">0.30</output></div><input id="iou" type="range" min="0.1" max="0.7" step="0.05" value="0.30"><div class="hint">Strict comparison: IoU &gt; threshold merges duplicates.</div></div>
+          </div>
+          <div class="glass md card">
+            <h3>Service Telemetry</h3>
+            <dl class="kv" id="miniKv"></dl>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- MODULE 2: REAL M0 BATCH INGESTION -->
+    <section class="view" id="v-batch" aria-labelledby="t-batch">
+      <div class="cols">
+        <div class="stack">
+          <div class="glass card">
+            <h3>Module M0 — Real Batch Ingestion</h3>
+            <div class="eyebrow">FR35–FR38 &amp; SC8: multi-band / 16-bit RGB normalisation, GeoTIFF CRS/bounds/GSD &amp; JSONL provenance</div>
+            <div class="row mt">
+              <div class="seg" id="batchAreaSeg" role="group" aria-label="Select curated batch area">
+                <button data-barea="all" aria-pressed="true">All Areas</button>
+                <button data-barea="neon" aria-pressed="false">US NEON GeoTIFFs</button>
+                <button data-barea="swat" aria-pressed="false">Swat Chips</button>
+                <button data-barea="indus-hills" aria-pressed="false">Indus Hills</button>
+              </div>
+              <label class="check"><input type="checkbox" id="batchEdge" checked> Include corrupt-file check</label>
+              <label class="check"><input type="checkbox" id="batchDetect"> Also run crown counting</label>
+            </div>
+            <div class="row mt">
+              <button class="btn primary" id="batchRun" type="button"><svg><use href="#i-play"/></svg>Run M0 batch on area pack</button>
+              <div class="drop" id="batchDrop" tabindex="0">Or drop multiple PNG/JPG/GeoTIFF files here to ingest<input type="file" id="batchFiles" accept=".png,.jpg,.jpeg,.tif,.tiff" multiple class="sr"></div>
+            </div>
+            <div class="eyebrow mt" id="batchMsg">Ready — runs real src/geoforest/ingestion.py on the server.</div>
+            <div class="table-wrap mt">
+              <table>
+                <thead><tr><th>File</th><th>Size</th><th>Bands / Depth</th><th>CRS</th><th>GSD (m)</th><th>SHA-256</th><th>Result</th></tr></thead>
+                <tbody id="batchRows"><tr><td colspan="7" style="text-align:center;color:var(--faint);padding:20px">Run a batch to inspect real GeoTIFF normalisation and provenance.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="glass card">
+            <div class="row between">
+              <div><h3>JSONL Provenance Manifest</h3><div class="eyebrow">One line per accepted scene (FR38)</div></div>
+              <div class="toolbar">
+                <button class="ghost" id="dlMan" type="button"><svg><use href="#i-dl"/></svg>Download .jsonl</button>
+                <button class="ghost" id="copyMan" type="button"><svg><use href="#i-copy"/></svg>Copy</button>
+              </div>
+            </div>
+            <pre class="mt" id="manifest">Run ingestion to generate the real provenance manifest.</pre>
+          </div>
+        </div>
+        <aside class="stack inspector">
+          <div class="glass md card"><h3>What M0 Verifies</h3>
+            <ul style="padding-left:18px;margin:10px 0 0;color:var(--muted)">
+              <li><b>FR35:</b> Normalises 16-bit, float, greyscale, and multi-band imagery to 8-bit RGB.</li>
+              <li><b>FR36:</b> Processes local directories, remote URLs, or multi-file batches without interactive cropping.</li>
+              <li><b>FR37:</b> Extracts GeoTIFF EPSG CRS, UTM bounds, and pixel scale using pure Pillow/NumPy (no GDAL).</li>
+              <li><b>FR38:</b> Writes SHA-256 hash, acquisition date, and UTC ingestion timestamp to JSONL.</li>
+            </ul>
+          </div>
+          <div class="glass md card"><h3>Batch Summary</h3>
+            <dl class="kv"><dt>Total checked</dt><dd id="bTot">0</dd><dt>Accepted</dt><dd id="bAcc">0</dd><dt>Normalised (FR35)</dt><dd id="bNorm">0</dd><dt>Rejected</dt><dd id="bRej">0</dd></dl>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- MODULE 3: AREA COVERAGE & SAMPLE ATLAS -->
+    <section class="view" id="v-coverage" aria-labelledby="t-coverage">
+      <div class="stack">
+        <div class="stats" id="covStats">
+          <div class="stat hero"><div class="n" id="cCells">-</div><div class="l">Sentinel-2 10 m cells (SC5)</div></div>
+          <div class="stat"><div class="n" id="cTrees">-</div><div class="l">Detected trees transferred</div></div>
+          <div class="stat"><div class="n" id="cBlocks">-</div><div class="l">500 m blocks (60 total)</div></div>
+          <div class="stat"><div class="n" id="cS2">-</div><div class="l">Cells with Sentinel-2 L2A</div></div>
+        </div>
+
+        <div class="cols">
+          <div class="stack">
+            <div class="glass card">
+              <div class="row between" style="margin-bottom:10px">
+                <div><h3>Northern Pakistan &amp; Benchmark Coverage</h3><div class="eyebrow">Click any region pin or card to inspect VHR coverage, honest gaps, and real test samples</div></div>
+                <span class="chip">Honest geographic reporting</span>
+              </div>
+              <div class="map-box" id="covMap"></div>
+              <div class="cov-grid mt" id="areaCards"></div>
+            </div>
+
+            <div class="glass card">
+              <div class="row between" style="margin-bottom:10px">
+                <div><h3 id="atlasTitle">Area Sample Imagery</h3><div class="eyebrow" id="atlasSub">Real samples bundled for live testing</div></div>
+              </div>
+              <div class="thumb-grid" id="atlasGrid"></div>
+            </div>
+          </div>
+
+          <aside class="stack inspector">
+            <div class="glass md card" id="areaDetail">
+              <h3>Select an area</h3>
+              <div class="eyebrow">Coverage, dataset counts, and caveats</div>
+              <p style="color:var(--muted);margin-top:8px">Click a region card or map pin to view real cell totals, VHR source, licence, and limitations.</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODULE 4: TRAINING LAB (REAL CSVs + REAL m1-m8 BLIND-COUNT LAB) -->
+    <section class="view" id="v-lab" aria-labelledby="t-lab">
+      <div class="stack">
+        <div class="row between">
+          <p class="h-sub">All benchmark and Pakistan hill-patch numbers below are loaded live from the committed CSV and JSON files in <span class="mono">results/</span>.</p>
+          <span class="chip">Live results/ CSV data</span>
+        </div>
+
+        <div class="glass card timeline">
+          <div class="row between"><div><h3>Research Journey</h3><div class="eyebrow">Drag, click or use arrow keys</div></div><span class="chip mut" id="stageChip">Stage 1 of 5</span></div>
+          <div class="tl-track" id="tl" role="slider" tabindex="0" aria-label="Project timeline stage" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1">
+            <div class="tl-line"></div><div class="tl-fill" id="tlFill"></div>
+          </div>
+          <div class="stage" id="stage"></div>
+        </div>
+
+        <div class="cols">
+          <div class="glass card">
+            <div class="row between">
+              <div><h3>Quantitative Results</h3><div class="eyebrow">F1 score from committed evaluation runs</div></div>
+              <div class="seg" id="dsSeg" role="group" aria-label="Evaluation view">
+                <button data-ds="neon" aria-pressed="true">US NEON (38 plots)</button>
+                <button data-ds="pak" aria-pressed="false">Pakistan Hills (m1–m8)</button>
+                <button data-ds="strata" aria-pressed="false">Occlusion Strata</button>
+                <button data-ds="human" aria-pressed="false">Human Agreement</button>
+              </div>
+            </div>
+            <div class="bars mt" id="bars"></div>
+            <div class="bar-labels" id="barLabels"></div>
+            <div class="callout mt" id="dsNote"></div>
+          </div>
+          <aside class="stack inspector" style="position:static">
+            <div class="glass md card"><div class="eyebrow">Headline takeaway</div><div class="delta" id="delta">-</div><div class="hint" id="deltaTxt" style="color:var(--muted);font-size:12.5px;margin-top:4px"></div></div>
+            <div class="glass md card"><h3>What we do not claim</h3>
+              <ul style="padding-left:18px;margin:10px 0 0;color:var(--muted)">
+                <li>No accuracy figure exists for Swat blocks yet.</li>
+                <li>No Dir VHR imagery in FYP-1.</li>
+                <li>US NEON fine-tuning (+0.18 F1) did not transfer to Pakistan hills (-0.04 F1).</li>
+                <li>Dataset counts are weak detector labels, not ground truth.</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+
+        <div class="glass card">
+          <div class="row between">
+            <div><h3>Real Blind-Count Labelling Lab (Patches m1–m8)</h3><div class="eyebrow">Real 40 m Indus Hill Maxar patches (CC BY-NC 4.0) — compare your blind marks against real DeepForest &amp; human labellers</div></div>
+            <div class="row">
+              <select id="patchPick" style="width:auto;padding:6px 10px" aria-label="Select real Pakistan hill patch">
+                <option value="m1">m1 — Sparse (Abeer 17 / Nashwa 19)</option>
+                <option value="m2">m2 — Sparse (Abeer 10 / Nashwa 12)</option>
+                <option value="m3">m3 — Open (Abeer 31 / Nashwa 19)</option>
+                <option value="m4">m4 — Open (Abeer 48 / Nashwa 49)</option>
+                <option value="m5">m5 — Dense (Abeer 41 / Nashwa 38)</option>
+                <option value="m6">m6 — Dense (Abeer 50 / Nashwa 31)</option>
+                <option value="m7">m7 — Dense (Abeer 14 / Nashwa 29)</option>
+                <option value="m8">m8 — Dense (Abeer 44 / Nashwa 31)</option>
+              </select>
+              <div class="stepper" style="margin:0" id="lblSteps"><span data-l="1" class="on">1 Count blind</span><span data-l="2">2 Reveal real model &amp; humans</span></div>
+            </div>
+          </div>
+          <p class="h-sub mt" id="lblHelp"></p>
+          <div class="cols mt" style="margin-top:14px">
+            <div class="label-canvas"><canvas id="lblCv" width="786" height="786" aria-label="Real Pakistan hill patch. Click to place or remove blind tree marks."></canvas></div>
+            <div class="stack" style="gap:12px">
+              <div class="row"><button class="btn" id="lblUndo" type="button">Undo</button><button class="btn" id="lblClear" type="button">Clear</button></div>
+              <button class="btn primary" id="lblSubmit" type="button">Submit blind count &amp; reveal</button>
+              <div id="lblRevealControls" hidden class="stack" style="gap:8px">
+                <label class="check"><input type="checkbox" id="showDfProp" checked> Show real DeepForest boxes</label>
+                <label class="check"><input type="checkbox" id="showAbeer" checked> Show Abeer hand marks</label>
+                <label class="check"><input type="checkbox" id="showNashwa"> Show Nashwa hand marks</label>
+                <button class="btn" id="lblReset" type="button">Count patch again</button>
+              </div>
+              <dl class="kv" id="lblKv"></dl>
+              <div class="legend">
+                <span><i style="background:#ffd84a"></i>Your blind marks</span>
+                <span><i style="background:#58e08e"></i>DeepForest (real)</span>
+                <span><i style="background:#4ec5ff"></i>Abeer (hand)</span>
+                <span><i style="background:#ff7eb6"></i>Nashwa (hand)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass card"><h3>Next — FYP-2 Roadmap</h3>
+          <div class="next mt">
+            <div><b>M4 Density Model (SC6)</b><span>Predict per-10 m tree density from Sentinel-2 L2A vs. NDVI baseline on spatially blocked splits.</span></div>
+            <div><b>Local Annotation &amp; Fine-Tuning</b><span>Expand two-person blind labels (including Swat/Dir) under agreed rules; test on unseen patches.</span></div>
+            <div><b>M5 Forest Cover &amp; RESOLVE Testing</b><span>Multitemporal composites + terrain features, orchard separation, and domain acceptance with RESOLVE.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODULE 5: SERVICE STATUS -->
+    <section class="view" id="v-status" aria-labelledby="t-status">
+      <div class="cols">
+        <div class="stack">
+          <div class="glass card">
+            <div class="row between">
+              <div class="row"><span class="dot" id="stDot"></span><h3 style="font-size:20px" id="stTitle">Checking service...</h3></div>
+              <button class="ghost" id="refreshHealth" type="button">Refresh /health</button>
+            </div>
+            <dl class="kv" id="stKv" style="font-size:13.5px"></dl>
+            <div class="callout mt" id="stNote"></div>
+          </div>
+          <div class="glass card">
+            <h3>Live Architecture &amp; CI/CD</h3><div class="eyebrow">Single-process FastAPI + Spatial Glass SPA</div>
+            <div class="chain mt">
+              <span class="node">Spatial Glass SPA</span><span class="arrow">&rarr;</span>
+              <span class="node">FastAPI (/health, /auth/login, /detect, /batch/ingest, /coverage, /lab)</span><span class="arrow">&rarr;</span>
+              <span class="node">Docker (INSTALL_ML switch)</span><span class="arrow">&rarr;</span>
+              <span class="node">GitHub Actions CI/CD</span><span class="arrow">&rarr;</span>
+              <span class="node">OCI Cloud VM (HTTPS + Auth) &amp; Render Fallback</span>
+            </div>
+            <div class="stats mt">
+              <div class="stat"><div class="n">99%</div><div class="l">Core coverage</div></div>
+              <div class="stat"><div class="n">149.9k</div><div class="l">Label-transfer cells</div></div>
+              <div class="stat"><div class="n">4096</div><div class="l">Max px per edge</div></div>
+              <div class="stat"><div class="n">32 MB</div><div class="l">Max upload size</div></div>
+            </div>
+          </div>
+        </div>
+        <aside class="stack inspector">
+          <div class="glass md card">
+            <h3>Honest Model Provenance (SC7)</h3>
+            <p style="color:var(--muted);margin-top:6px">Every detection response and UI banner carries <span class="mono">is_real_model</span> and <span class="mono">build_sha</span> from the live server. When the lightweight stub container is running (for example on a 512 MB free tier), the warning stripe stays visible across all modules.</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="glass toast" id="toast" role="status"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
