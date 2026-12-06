@@ -120,66 +120,15 @@ jobs:
           chmod 600 ~/.ssh/oci_deploy_key
           ssh-keyscan -H "$OCI_HOST" >> ~/.ssh/known_hosts
 
-      - name: Pull commit, rebuild ML container, and restart service on VM
+      - name: Trigger locked deploy entrypoint on VM
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_USER: ${{ secrets.OCI_USER }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          ssh -i ~/.ssh/oci_deploy_key "${OCI_USER}@${OCI_HOST}" "TARGET_SHA='${TARGET_SHA}' bash -s" <<'REMOTE'
-          set -euo pipefail
-          cd /home/ubuntu/geoforest-ai
-          git fetch --all --prune
-          git checkout -B main "${TARGET_SHA}"
-
-          docker build \
-            --build-arg INSTALL_ML=true \
-            --build-arg GIT_SHA="${TARGET_SHA}" \
-            -t geoforest:ml .
-
-          docker volume create geoforest-cache >/dev/null
-          docker run --rm --user root \
-            -v geoforest-cache:/home/app/.cache \
-            --entrypoint chown geoforest:ml -R 1000:1000 /home/app/.cache
-
-          docker rm -f geoforest 2>/dev/null || true
-          docker run -d \
-            --name geoforest \
-            --restart unless-stopped \
-            --env-file /home/ubuntu/geoforest.env \
-            -v geoforest-cache:/home/app/.cache \
-            -p 127.0.0.1:7860:7860 \
-            -p 127.0.0.1:8000:8000 \
-            geoforest:ml
-
-          for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
-              echo "VM API ready after $((i * 2))s"
-              break
-            fi
-            if [ "$i" -eq 90 ]; then
-              echo "::error::VM API did not become ready within 180s"
-              docker logs geoforest --tail 50
-              exit 1
-            fi
-            sleep 2
-          done
-
-          for i in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:7860/_stcore/health >/dev/null 2>&1; then
-              echo "VM Streamlit ready after $((i * 2))s"
-              break
-            fi
-            if [ "$i" -eq 45 ]; then
-              echo "::error::VM Streamlit did not become ready within 90s"
-              docker logs geoforest --tail 50
-              exit 1
-            fi
-            sleep 2
-          done
-
-          docker image prune -f >/dev/null || true
-          REMOTE
+          # The deploy key is restricted on the VM via authorized_keys forced-command
+          # to /usr/local/bin/geoforest-deploy, which accepts only a 40-char hex SHA.
+          ssh -i ~/.ssh/oci_deploy_key "${OCI_USER}@${OCI_HOST}" "${TARGET_SHA}"
 
       - name: Verify public HTTPS deployment and build SHA
         env:
