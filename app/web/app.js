@@ -196,7 +196,7 @@
     const noteHtml = real
       ? h.fixed_tile_size
         ? `<b>Fine-tuned detector active (${h.detector}).</b> Trained on US NEON at simulated 0.37 m; tile size locked to ${h.fixed_tile_size} px (40 m at 0.305 m/px) and GSD is required.`
-        : `<b>Real pretrained detector active (${h.detector}).</b> Runs live on CPU inside the container; counts reconcile across overlapping tiles.`
+        : `<b>Real pretrained detector active (${h.detector}).</b> Runs live on CPU on the server; counts reconcile across overlapping tiles.`
       : "<b>Pipeline check, not a measurement.</b> The active server runs the lightweight stub detector (e.g. 512 MB free-tier host).";
 
     const cls = "callout" + (real ? (h.fixed_tile_size ? " warn" : "") : " bad");
@@ -401,6 +401,22 @@
     overCv.width = D.width;
     overCv.height = D.height;
     bctx.drawImage(img, 0, 0);
+  }
+
+  function resetDetectionOutputs() {
+    D.detections = [];
+    D.lastResp = null;
+    D.hover = -1;
+    $("#sCount").textContent = "0";
+    $("#sRaw").textContent = "0";
+    $("#sDup").textContent = "0";
+    $("#sTiles").textContent = "0";
+    $("#inv").innerHTML =
+      '<span class="chip mut">Waiting</span><span>Press Detect &amp; count to run the real server pipeline.</span>';
+    $("#elapsed").textContent = "";
+    $("#rows").innerHTML =
+      '<tr><td colspan="6" style="text-align:center;color:var(--faint);padding:20px">No detection run yet.</td></tr>';
+    $("#meta").textContent = "{}";
   }
 
   async function selectSample(sampleId) {
