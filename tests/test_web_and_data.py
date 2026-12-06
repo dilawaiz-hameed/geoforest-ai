@@ -248,3 +248,16 @@ class TestWebAndDataEndpoints:
         assert authed_client.get("/samples", headers=headers).status_code == 200
         assert authed_client.get("/coverage", headers=headers).status_code == 200
         assert authed_client.get("/lab/summary", headers=headers).status_code == 200
+
+    def test_web_js_dom_ids_and_helpers_consistent(self) -> None:
+        import re
+        from pathlib import Path
+
+        web_dir = Path(__file__).resolve().parents[1] / "app" / "web"
+        html = (web_dir / "index.html").read_text(encoding="utf-8")
+        js = (web_dir / "app.js").read_text(encoding="utf-8")
+
+        html_ids = set(re.findall(r'id="([^"]+)"', html))
+        js_ids = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
+        assert js_ids - html_ids == set()
+        assert "function resetDetectionOutputs()" in js
