@@ -79,11 +79,152 @@ jobs:
           SERVICE_URL: ${{ vars.SERVICE_URL }}
         run: |
           {
-            echo "### Deployment"
+            echo "### Render Deployment"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Commit | \`${GITHUB_SHA::7}\` |"
             echo "| Status | ${{ job.status }} |"
             echo "| URL | ${SERVICE_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-vm:
+    name: Deploy to OCI VM
+    runs-on: ubuntu-latest
+    environment:
+      name: oci-production
+      url: ${{ vars.OCI_SERVICE_URL }}
+    steps:
+      - name: Check VM deployment configuration
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+        run: |
+          missing=0
+          [ -n "$OCI_HOST" ] || { echo "::error::secret OCI_HOST is not set"; missing=1; }
+          [ -n "$OCI_USER" ] || { echo "::error::secret OCI_USER is not set"; missing=1; }
+          [ -n "$OCI_SSH_KEY" ] || { echo "::error::secret OCI_SSH_KEY is not set"; missing=1; }
+          [ -n "$OCI_SERVICE_URL" ] || { echo "::error::variable OCI_SERVICE_URL is not set"; missing=1; }
+          exit $missing
+
+      - name: Configure SSH access
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_deploy_key
+          chmod 600 ~/.ssh/oci_deploy_key
+          ssh-keyscan -H "$OCI_HOST" >> ~/.ssh/known_hosts
+
+      - name: Pull commit, rebuild ML container, and restart service on VM
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          ssh -i ~/.ssh/oci_deploy_key "${OCI_USER}@${OCI_HOST}" "TARGET_SHA='${TARGET_SHA}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /home/ubuntu/geoforest-ai
+          git fetch --all --prune
+          git checkout -B main "${TARGET_SHA}"
+
+          docker build \
+            --build-arg INSTALL_ML=true \
+            --build-arg GIT_SHA="${TARGET_SHA}" \
+            -t geoforest:ml .
+
+          docker volume create geoforest-cache >/dev/null
+          docker run --rm --user root \
+            -v geoforest-cache:/home/app/.cache \
+            --entrypoint chown geoforest:ml -R 1000:1000 /home/app/.cache
+
+          docker rm -f geoforest 2>/dev/null || true
+          docker run -d \
+            --name geoforest \
+            --restart unless-stopped \
+            --env-file /home/ubuntu/geoforest.env \
+            -v geoforest-cache:/home/app/.cache \
+            -p 127.0.0.1:7860:7860 \
+            -p 127.0.0.1:8000:8000 \
+            geoforest:ml
+
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              echo "VM API ready after $((i * 2))s"
+              break
+            fi
+            if [ "$i" -eq 90 ]; then
+              echo "::error::VM API did not become ready within 180s"
+              docker logs geoforest --tail 50
+              exit 1
+            fi
+            sleep 2
+          done
+
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:7860/_stcore/health >/dev/null 2>&1; then
+              echo "VM Streamlit ready after $((i * 2))s"
+              break
+            fi
+            if [ "$i" -eq 45 ]; then
+              echo "::error::VM Streamlit did not become ready within 90s"
+              docker logs geoforest --tail 50
+              exit 1
+            fi
+            sleep 2
+          done
+
+          docker image prune -f >/dev/null || true
+          REMOTE
+
+      - name: Verify public HTTPS deployment and build SHA
+        env:
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request
+
+          base = os.environ["OCI_SERVICE_URL"].rstrip("/")
+          expected = os.environ["EXPECTED_SHA"][:7]
+
+          for attempt in range(1, 16):
+              try:
+                  with urllib.request.urlopen(f"{base}/_stcore/health", timeout=20) as r_ui:
+                      ui_body = r_ui.read().decode("utf-8").strip()
+                  with urllib.request.urlopen(f"{base}/api/health", timeout=20) as r_api:
+                      health = json.loads(r_api.read().decode("utf-8"))
+                  if ui_body == "ok" and str(health.get("build_sha", "")).startswith(expected):
+                      assert health.get("detector") == "deepforest", health
+                      assert health.get("is_real_model") is True, health
+                      assert health.get("auth_required") is True, health
+                      print(
+                          f"Verified OCI VM deploy: sha={health['build_sha'][:7]} "
+                          f"detector={health['detector']} auth={health['auth_required']}"
+                      )
+                      break
+              except Exception as exc:
+                  print(f"attempt {attempt}: {exc}")
+              time.sleep(5)
+          else:
+              raise SystemExit(f"OCI VM health verification failed for {expected}")
+          PY
+
+      - name: Record VM deployment
+        if: always()
+        env:
+          OCI_SERVICE_URL: ${{ vars.OCI_SERVICE_URL }}
+        run: |
+          {
+            echo "### OCI VM Deployment"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${GITHUB_SHA::7}\` |"
+            echo "| Status | ${{ job.status }} |"
+            echo "| URL | ${OCI_SERVICE_URL} |"
           } >> "$GITHUB_STEP_SUMMARY"
